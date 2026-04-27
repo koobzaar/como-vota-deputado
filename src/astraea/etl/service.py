@@ -42,6 +42,11 @@ from astraea.text import normalize_key
 
 ModelT = TypeVar("ModelT")
 
+# asyncpg hard-caps query arguments at 32,767.  We use a conservative budget
+# to leave headroom for SQLAlchemy/dialect-generated parameters.
+POSTGRES_BIND_PARAMETER_LIMIT = 32767
+POSTGRES_BULK_UPSERT_PARAMETER_BUDGET = 30000
+
 
 @dataclass
 class ETLResult:
@@ -724,7 +729,8 @@ class CamaraETL:
         table = model.__table__
         unique_rows = _dedupe_rows(rows, index_columns)
         conflict_columns = [table.c[name] for name in index_columns]
-        for chunk in _chunks(unique_rows, self.batch_size):
+        max_rows = _bind_safe_chunk_size(unique_rows, self.batch_size)
+        for chunk in _chunks(unique_rows, max_rows):
             insert_stmt = pg_insert(table).values(chunk)
             if not update_columns:
                 statement = insert_stmt.on_conflict_do_nothing(index_elements=conflict_columns)
@@ -1206,6 +1212,24 @@ def comparable_datetime(moment: dt.datetime | None) -> dt.datetime | None:
 def _chunks[T](items: list[T], size: int) -> Iterable[list[T]]:
     for index in range(0, len(items), size):
         yield items[index:index + size]
+
+
+def _bind_safe_chunk_size(
+    rows: list[dict[str, Any]],
+    batch_size: int,
+    budget: int = POSTGRES_BULK_UPSERT_PARAMETER_BUDGET,
+) -> int:
+    """Return the max number of rows per INSERT that fits within *budget* bind parameters.
+
+    If *rows* is empty, returns *batch_size* unchanged (the caller will short-circuit anyway).
+    """
+    if not rows:
+        return batch_size
+    params_per_row = len(rows[0])
+    if params_per_row <= 0:
+        return batch_size
+    max_rows = max(1, budget // params_per_row)
+    return min(batch_size, max_rows)
 
 
 def _dedupe_rows(rows: list[dict[str, Any]], key_columns: list[str]) -> list[dict[str, Any]]:
