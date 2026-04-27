@@ -227,7 +227,7 @@ Important fields:
 | `ementa` | Official summary, stored verbatim. |
 | `chamber_url` | Official Câmara web page URL. |
 | `last_vote_at` | Most recent voting session timestamp known to the platform. |
-| `interaction_count` | Number of distinct users who have created a vote for the proposition. |
+| `interaction_count` | Number of distinct users with an active vote for the proposition. |
 | `raw_payload` | Raw Câmara payload for auditability. |
 
 Relationships:
@@ -239,6 +239,18 @@ Decision:
 
 - The platform stores `ementa` verbatim and does not translate, summarize, classify, or editorialize it.
 - `interaction_count` supports organic sorting by platform engagement without editorial curation.
+
+### `UserVote`
+
+Represents the current persisted lifecycle record for one user/proposition preference.
+
+Important fields:
+
+| Field | Meaning |
+| --- | --- |
+| `value` | Current user preference, `FOR` or `AGAINST`. |
+| `weight` | Legacy per-proposition importance weight. |
+| `active` | Soft-delete flag. Inactive rows remain stored but must not appear in API responses, analytics, or similarity calculations. |
 
 ### `VotingSession`
 
@@ -748,6 +760,7 @@ Authenticated endpoints:
 | `GET` | `/api/v1/me` | Current user profile. |
 | `PUT` | `/api/v1/me` | Set declared UF. |
 | `PUT` | `/api/v1/me/votes/{proposition_id}` | Upsert user vote and optional weight. |
+| `DELETE` | `/api/v1/me/votes/{proposition_id}` | Soft-delete the current user vote. |
 | `GET` | `/api/v1/me/votes` | List current user votes. |
 | `GET` | `/api/v1/me/theme-weights` | List current user theme weights. |
 | `PUT` | `/api/v1/me/theme-weights/{theme_slug}` | Upsert current user theme weight. |
@@ -1209,6 +1222,7 @@ Weight behavior:
 - New vote with omitted weight defaults to `1.0`.
 - Existing vote with omitted weight preserves the existing weight.
 - Existing vote with supplied weight updates the weight.
+- Re-voting an inactive opinion reactivates the same stored row.
 
 Response:
 
@@ -1243,7 +1257,30 @@ Decision:
 
 - The endpoint validates that the proposition has nominal voting sessions because similarity depends on recorded legislative votes.
 - User votes are upserts because the platform stores only the latest preference.
-- `interaction_count` increments only when a new user/proposition vote is created, not when an existing vote is updated.
+- `interaction_count` tracks active opinions only.
+- `interaction_count` increments when a vote becomes active and decrements when a vote is soft-deleted.
+
+### `DELETE /api/v1/me/votes/{proposition_id}`
+
+Authentication:
+
+- Required.
+
+Purpose:
+
+- Soft-deletes the current user’s vote for a proposition by marking the stored row inactive.
+
+Behavior:
+
+- The row is never physically deleted.
+- If the proposition exists but the user has no active vote, the operation is a no-op success.
+- Inactive votes are excluded from `current_user_vote`, `/api/v1/me/votes`, analytics, and similarity.
+
+Status codes:
+
+- `204`: vote deactivated or already absent.
+- `401`: missing or invalid bearer token.
+- `404`: proposition not found.
 
 ### `GET /api/v1/me/votes`
 
@@ -1253,7 +1290,7 @@ Authentication:
 
 Purpose:
 
-- Lists the current user’s stored proposition preferences.
+- Lists the current user’s active proposition preferences.
 
 Query parameters:
 

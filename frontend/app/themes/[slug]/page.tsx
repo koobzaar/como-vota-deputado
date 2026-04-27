@@ -169,12 +169,16 @@ function ThemeDetailContent() {
                         item.id === proposition.id
                           ? {
                               ...item,
-                              current_user_vote: {
-                                value: vote.value,
-                                weight: vote.weight,
-                                updated_at: vote.updated_at,
-                              },
-                              interaction_count: vote.proposition.interaction_count,
+                              current_user_vote: vote
+                                ? {
+                                    value: vote.value,
+                                    weight: vote.weight,
+                                    updated_at: vote.updated_at,
+                                  }
+                                : null,
+                              interaction_count: vote
+                                ? vote.proposition.interaction_count
+                                : Math.max(0, item.interaction_count - 1),
                             }
                           : item,
                       ),

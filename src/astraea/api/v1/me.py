@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -169,6 +169,9 @@ async def upsert_user_vote(
         proposition.interaction_count += 1
         session.add(user_vote)
     else:
+        if not user_vote.active:
+            user_vote.active = True
+            proposition.interaction_count += 1
         user_vote.value = payload.value
         if payload.weight is not None:
             user_vote.weight = payload.weight
@@ -183,6 +186,35 @@ async def upsert_user_vote(
     )
 
 
+@router.delete("/votes/{proposition_id}", status_code=204)
+async def delete_user_vote(
+    proposition_id: int,
+    current_user: CurrentUserDep,
+    session: SessionDep,
+) -> Response:
+    proposition = (
+        await session.execute(select(Proposition).where(Proposition.camara_id == proposition_id))
+    ).scalar_one_or_none()
+    if proposition is None:
+        raise HTTPException(status_code=404, detail="Proposition not found")
+
+    user_vote = (
+        await session.execute(
+            select(UserVote).where(
+                UserVote.user_id == current_user.id,
+                UserVote.proposition_id == proposition.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if user_vote is None or not user_vote.active:
+        return Response(status_code=204)
+
+    user_vote.active = False
+    proposition.interaction_count = max(0, proposition.interaction_count - 1)
+    await session.commit()
+    return Response(status_code=204)
+
+
 @router.get("/votes", response_model=Page[UserVoteRead])
 async def list_user_votes(
     current_user: CurrentUserDep,
@@ -192,7 +224,7 @@ async def list_user_votes(
 ) -> Page[UserVoteRead]:
     stmt = (
         select(UserVote)
-        .where(UserVote.user_id == current_user.id)
+        .where(UserVote.user_id == current_user.id, UserVote.active.is_(True))
         .options(
             selectinload(UserVote.proposition)
             .selectinload(Proposition.voting_sessions)
@@ -290,7 +322,9 @@ async def get_similarity(
         raise HTTPException(status_code=400, detail="User UF must be set before state matching")
 
     user_votes = (
-        await session.execute(select(UserVote).where(UserVote.user_id == current_user.id))
+        await session.execute(
+            select(UserVote).where(UserVote.user_id == current_user.id, UserVote.active.is_(True))
+        )
     ).scalars().all()
     if not user_votes:
         return Page(items=[], total=0, page=page, size=size)

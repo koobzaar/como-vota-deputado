@@ -1,0 +1,771 @@
+{
+  "themes": [
+    {
+      "slug": "educacao",
+      "name": "Educacao",
+      "description": "Proposicoes sobre escolas, universidades e politica educacional."
+    },
+    {
+      "slug": "economia",
+      "name": "Economia",
+      "description": "Proposicoes sobre tributos, orcamento e atividade economica."
+    },
+    {
+      "slug": "saude",
+      "name": "Saude",
+      "description": "Proposicoes sobre SUS, vigilancia sanitaria e acesso a saude."
+    },
+    {
+      "slug": "seguranca-publica",
+      "name": "Seguranca Publica",
+      "description": "Proposicoes sobre seguranca publica e sistema penal."
+    },
+    {
+      "slug": "infraestrutura",
+      "name": "Infraestrutura",
+      "description": "Proposicoes sobre mobilidade, energia e obras publicas."
+    },
+    {
+      "slug": "meio-ambiente",
+      "name": "Meio Ambiente",
+      "description": "Proposicoes sobre clima, energia limpa e protecao ambiental."
+    }
+  ],
+  "legislators": [
+    {
+      "key": "ana",
+      "camara_id": 300001,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/deputados/300001",
+      "name": "Ana Silva",
+      "civil_name": "Ana Lucia Silva",
+      "current_party": "PT",
+      "current_uf": "SP",
+      "current_legislature_id": 57,
+      "photo_url": "https://www.camara.leg.br/internet/deputado/bandep/300001.jpg",
+      "email": "ana.silva@example.leg.br",
+      "gender": "F",
+      "birth_date": "1978-04-12",
+      "birth_uf": "SP",
+      "birth_city": "Campinas",
+      "education": "Economista",
+      "website": "https://www.camara.leg.br/deputados/300001",
+      "office_info": {
+        "andar": "3",
+        "sala": "312",
+        "telefone": "(61) 3215-3001"
+      },
+      "term_start_date": "2023-02-01",
+      "term_end_date": null
+    },
+    {
+      "key": "bruno",
+      "camara_id": 300002,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/deputados/300002",
+      "name": "Bruno Costa",
+      "civil_name": "Bruno Henrique Costa",
+      "current_party": "MDB",
+      "current_uf": "RJ",
+      "current_legislature_id": 57,
+      "photo_url": "https://www.camara.leg.br/internet/deputado/bandep/300002.jpg",
+      "email": "bruno.costa@example.leg.br",
+      "gender": "M",
+      "birth_date": "1972-11-03",
+      "birth_uf": "RJ",
+      "birth_city": "Niteroi",
+      "education": "Advogado",
+      "website": "https://www.camara.leg.br/deputados/300002",
+      "office_info": {
+        "andar": "4",
+        "sala": "415",
+        "telefone": "(61) 3215-3002"
+      },
+      "term_start_date": "2023-02-01",
+      "term_end_date": null
+    },
+    {
+      "key": "carla",
+      "camara_id": 300003,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/deputados/300003",
+      "name": "Carla Souza",
+      "civil_name": "Carla Maria Souza",
+      "current_party": "PSB",
+      "current_uf": "MG",
+      "current_legislature_id": 57,
+      "photo_url": "https://www.camara.leg.br/internet/deputado/bandep/300003.jpg",
+      "email": "carla.souza@example.leg.br",
+      "gender": "F",
+      "birth_date": "1984-01-27",
+      "birth_uf": "MG",
+      "birth_city": "Belo Horizonte",
+      "education": "Professora",
+      "website": "https://www.camara.leg.br/deputados/300003",
+      "office_info": {
+        "andar": "5",
+        "sala": "511",
+        "telefone": "(61) 3215-3003"
+      },
+      "term_start_date": "2023-02-01",
+      "term_end_date": null
+    },
+    {
+      "key": "diego",
+      "camara_id": 300004,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/deputados/300004",
+      "name": "Diego Lima",
+      "civil_name": "Diego Fernando Lima",
+      "current_party": "PSD",
+      "current_uf": "BA",
+      "current_legislature_id": 57,
+      "photo_url": "https://www.camara.leg.br/internet/deputado/bandep/300004.jpg",
+      "email": "diego.lima@example.leg.br",
+      "gender": "M",
+      "birth_date": "1976-08-19",
+      "birth_uf": "BA",
+      "birth_city": "Salvador",
+      "education": "Administrador",
+      "website": "https://www.camara.leg.br/deputados/300004",
+      "office_info": {
+        "andar": "4",
+        "sala": "426",
+        "telefone": "(61) 3215-3004"
+      },
+      "term_start_date": "2023-02-01",
+      "term_end_date": null
+    },
+    {
+      "key": "elisa",
+      "camara_id": 300005,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/deputados/300005",
+      "name": "Elisa Moreira",
+      "civil_name": "Elisa Fernandes Moreira",
+      "current_party": "PSOL",
+      "current_uf": "PE",
+      "current_legislature_id": 57,
+      "photo_url": "https://www.camara.leg.br/internet/deputado/bandep/300005.jpg",
+      "email": "elisa.moreira@example.leg.br",
+      "gender": "F",
+      "birth_date": "1988-05-02",
+      "birth_uf": "PE",
+      "birth_city": "Recife",
+      "education": "Medica",
+      "website": "https://www.camara.leg.br/deputados/300005",
+      "office_info": {
+        "andar": "2",
+        "sala": "207",
+        "telefone": "(61) 3215-3005"
+      },
+      "term_start_date": "2023-02-01",
+      "term_end_date": null
+    },
+    {
+      "key": "fabio",
+      "camara_id": 300006,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/deputados/300006",
+      "name": "Fabio Rocha",
+      "civil_name": "Fabio Augusto Rocha",
+      "current_party": "PL",
+      "current_uf": "RS",
+      "current_legislature_id": 57,
+      "photo_url": "https://www.camara.leg.br/internet/deputado/bandep/300006.jpg",
+      "email": "fabio.rocha@example.leg.br",
+      "gender": "M",
+      "birth_date": "1974-03-14",
+      "birth_uf": "RS",
+      "birth_city": "Porto Alegre",
+      "education": "Engenheiro",
+      "website": "https://www.camara.leg.br/deputados/300006",
+      "office_info": {
+        "andar": "6",
+        "sala": "601",
+        "telefone": "(61) 3215-3006"
+      },
+      "term_start_date": "2023-02-01",
+      "term_end_date": null
+    },
+    {
+      "key": "gabriela",
+      "camara_id": 300007,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/deputados/300007",
+      "name": "Gabriela Nunes",
+      "civil_name": "Gabriela Martins Nunes",
+      "current_party": "PDT",
+      "current_uf": "CE",
+      "current_legislature_id": 57,
+      "photo_url": "https://www.camara.leg.br/internet/deputado/bandep/300007.jpg",
+      "email": "gabriela.nunes@example.leg.br",
+      "gender": "F",
+      "birth_date": "1981-12-09",
+      "birth_uf": "CE",
+      "birth_city": "Fortaleza",
+      "education": "Jornalista",
+      "website": "https://www.camara.leg.br/deputados/300007",
+      "office_info": {
+        "andar": "3",
+        "sala": "338",
+        "telefone": "(61) 3215-3007"
+      },
+      "term_start_date": "2023-02-01",
+      "term_end_date": null
+    },
+    {
+      "key": "henrique",
+      "camara_id": 300008,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/deputados/300008",
+      "name": "Henrique Almeida",
+      "civil_name": "Henrique Costa Almeida",
+      "current_party": "Republicanos",
+      "current_uf": "PR",
+      "current_legislature_id": 57,
+      "photo_url": "https://www.camara.leg.br/internet/deputado/bandep/300008.jpg",
+      "email": "henrique.almeida@example.leg.br",
+      "gender": "M",
+      "birth_date": "1979-07-21",
+      "birth_uf": "PR",
+      "birth_city": "Curitiba",
+      "education": "Gestor publico",
+      "website": "https://www.camara.leg.br/deputados/300008",
+      "office_info": {
+        "andar": "5",
+        "sala": "523",
+        "telefone": "(61) 3215-3008"
+      },
+      "term_start_date": "2023-02-01",
+      "term_end_date": null
+    }
+  ],
+  "propositions": [
+    {
+      "key": "educacao_transparencia",
+      "camara_id": 2001,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/2001",
+      "type_acronym": "PL",
+      "type_code": 139,
+      "number": 10,
+      "year": 2019,
+      "ementa": "Institui programa nacional de transparencia educacional.",
+      "chamber_url": "https://www.camara.leg.br/proposicoesWeb/fichadetramitacao?idProposicao=2001",
+      "last_vote_at": "2024-06-15T18:00:00Z",
+      "theme_slugs": ["educacao"],
+      "raw_payload": {
+        "descricaoTipo": "Projeto de Lei",
+        "dataApresentacao": "2019-02-01T10:00:00Z",
+        "ementaDetalhada": "Detalha regras de transparencia educacional e divulgacao de dados em formato aberto.",
+        "keywords": "educacao,transparencia,dados abertos",
+        "statusProposicao": {
+          "dataHora": "2024-06-15T18:00:00Z",
+          "sequencia": 14,
+          "siglaOrgao": "PLEN",
+          "uriOrgao": "https://dadosabertos.camara.leg.br/api/v2/orgaos/180",
+          "regime": "Urgencia",
+          "descricaoTramitacao": "Aprovacao de Proposicao (Plenario)",
+          "codTipoTramitacao": "1235",
+          "descricaoSituacao": "Aguardando Envio ao Senado Federal",
+          "codSituacao": 1293,
+          "despacho": "Aprovado o Projeto de Lei em turno unico.",
+          "ambito": "Regimental",
+          "apreciacao": "Proposicao Sujeita a Apreciacao do Plenario"
+        },
+        "autores": [
+          {
+            "uri": "https://dadosabertos.camara.leg.br/api/v2/deputados/300001",
+            "nome": "Ana Silva",
+            "tipo": "Deputada",
+            "ordemAssinatura": 1,
+            "proponente": 1
+          }
+        ],
+        "tramitacoes": [
+          {
+            "dataHora": "2024-06-15T18:00:00Z",
+            "sequencia": 14,
+            "siglaOrgao": "PLEN",
+            "descricaoTramitacao": "Aprovacao de Proposicao (Plenario)",
+            "descricaoSituacao": "Aguardando Envio ao Senado Federal",
+            "despacho": "Aprovado o Projeto de Lei em turno unico."
+          },
+          {
+            "dataHora": "2024-05-12T12:00:00Z",
+            "sequencia": 11,
+            "siglaOrgao": "CE",
+            "descricaoTramitacao": "Parecer do relator",
+            "descricaoSituacao": "Pronta para pauta",
+            "despacho": "Parecer favoravel com emenda de redacao."
+          }
+        ],
+        "textoInteiroTeor": "Art. 1o Fica instituido o Programa Nacional de Transparencia Educacional. Art. 2o Os dados publicos devem ser divulgados em formato aberto. Art. 3o Esta Lei entra em vigor na data de sua publicacao.",
+        "textoInteiroTeorStatus": "AVAILABLE",
+        "urlInteiroTeor": "https://www.camara.leg.br/proposicoesWeb/prop_mostrarintegra?codteor=2001"
+      }
+    },
+    {
+      "key": "regras_fiscais",
+      "camara_id": 2002,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/2002",
+      "type_acronym": "PEC",
+      "type_code": 136,
+      "number": 45,
+      "year": 2023,
+      "ementa": "Altera regras fiscais aplicaveis ao orcamento federal.",
+      "chamber_url": "https://www.camara.leg.br/proposicoesWeb/fichadetramitacao?idProposicao=2002",
+      "last_vote_at": "2024-06-10T21:00:00Z",
+      "theme_slugs": ["economia"],
+      "raw_payload": {
+        "descricaoTipo": "Proposta de Emenda a Constituicao",
+        "dataApresentacao": "2023-03-20T11:30:00Z",
+        "ementaDetalhada": "Atualiza mecanismos de estabilizacao fiscal e metas de despesa primaria.",
+        "keywords": "economia,orcamento,tributos",
+        "statusProposicao": {
+          "dataHora": "2024-06-10T21:00:00Z",
+          "siglaOrgao": "PLEN",
+          "descricaoTramitacao": "Aprovacao de Proposicao (Plenario)",
+          "descricaoSituacao": "Aprovado em fase da Camara",
+          "despacho": "Aprovada em primeiro turno.",
+          "ambito": "Especial",
+          "apreciacao": "Plenario"
+        },
+        "autores": [
+          {
+            "uri": "https://dadosabertos.camara.leg.br/api/v2/deputados/300002",
+            "nome": "Bruno Costa",
+            "tipo": "Deputado",
+            "ordemAssinatura": 1,
+            "proponente": 1
+          }
+        ],
+        "tramitacoes": [
+          {
+            "dataHora": "2024-06-10T21:00:00Z",
+            "sequencia": 9,
+            "siglaOrgao": "PLEN",
+            "descricaoTramitacao": "Aprovacao de Proposicao (Plenario)",
+            "descricaoSituacao": "Aprovado em fase da Camara",
+            "despacho": "Aprovada em primeiro turno."
+          }
+        ]
+      }
+    },
+    {
+      "key": "financiamento_saude",
+      "camara_id": 2003,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/2003",
+      "type_acronym": "PLP",
+      "type_code": 140,
+      "number": 25,
+      "year": 2020,
+      "ementa": "Define normas de financiamento para servicos publicos de saude.",
+      "chamber_url": "https://www.camara.leg.br/proposicoesWeb/fichadetramitacao?idProposicao=2003",
+      "last_vote_at": "2024-05-18T16:00:00Z",
+      "theme_slugs": ["saude"],
+      "raw_payload": {
+        "descricaoTipo": "Projeto de Lei Complementar",
+        "dataApresentacao": "2020-07-14T09:00:00Z",
+        "ementaDetalhada": "Define criterios de rateio para custeio e investimento em servicos publicos de saude.",
+        "keywords": "saude,financiamento,sus",
+        "statusProposicao": {
+          "dataHora": "2024-05-18T16:00:00Z",
+          "siglaOrgao": "PLEN",
+          "descricaoTramitacao": "Aprovacao de Proposicao (Plenario)",
+          "descricaoSituacao": "Aprovado com substitutivo",
+          "despacho": "Texto-base aprovado e encaminhado para redacao final."
+        },
+        "autores": [
+          {
+            "uri": "https://dadosabertos.camara.leg.br/api/v2/deputados/300005",
+            "nome": "Elisa Moreira",
+            "tipo": "Deputada",
+            "ordemAssinatura": 1,
+            "proponente": 1
+          }
+        ],
+        "textoInteiroTeorStatus": "UNAVAILABLE"
+      }
+    },
+    {
+      "key": "seguranca_publica",
+      "camara_id": 2004,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/2004",
+      "type_acronym": "MPV",
+      "type_code": 138,
+      "number": 291,
+      "year": 2021,
+      "ementa": "Estabelece medidas administrativas para seguranca publica.",
+      "chamber_url": "https://www.camara.leg.br/proposicoesWeb/fichadetramitacao?idProposicao=2004",
+      "last_vote_at": "2024-04-29T15:00:00Z",
+      "theme_slugs": ["seguranca-publica"],
+      "raw_payload": {
+        "descricaoTipo": "Medida Provisoria",
+        "dataApresentacao": "2021-02-10T08:00:00Z",
+        "ementaDetalhada": "Estabelece mecanismos de integracao administrativa para seguranca publica.",
+        "keywords": "seguranca,gestao publica",
+        "statusProposicao": {
+          "dataHora": "2024-04-29T15:00:00Z",
+          "siglaOrgao": "PLEN",
+          "descricaoTramitacao": "Aprovacao de Proposicao (Plenario)",
+          "descricaoSituacao": "Aprovado com emendas",
+          "despacho": "Aprovada a medida provisoria na forma do projeto de lei de conversao."
+        }
+      }
+    },
+    {
+      "key": "infraestrutura_regional",
+      "camara_id": 2005,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/2005",
+      "type_acronym": "PL",
+      "type_code": 139,
+      "number": 777,
+      "year": 2024,
+      "ementa": "Autoriza investimentos em infraestrutura de transporte regional.",
+      "chamber_url": "https://www.camara.leg.br/proposicoesWeb/fichadetramitacao?idProposicao=2005",
+      "last_vote_at": "2024-05-30T18:30:00Z",
+      "theme_slugs": ["infraestrutura"],
+      "raw_payload": {
+        "descricaoTipo": "Projeto de Lei",
+        "dataApresentacao": "2024-02-01T08:45:00Z",
+        "ementaDetalhada": "Autoriza investimentos em corredores logisiticos e manutencao de estradas regionais.",
+        "keywords": "infraestrutura,transporte,logistica",
+        "statusProposicao": {
+          "dataHora": "2024-05-30T18:30:00Z",
+          "siglaOrgao": "PLEN",
+          "descricaoTramitacao": "Aprovacao de Proposicao (Plenario)",
+          "descricaoSituacao": "Aprovado",
+          "despacho": "Aprovado o projeto com substitutivo da comissao especial."
+        }
+      }
+    },
+    {
+      "key": "transicao_energetica",
+      "camara_id": 2006,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/2006",
+      "type_acronym": "PL",
+      "type_code": 139,
+      "number": 322,
+      "year": 2024,
+      "ementa": "Institui diretrizes para transicao energetica e ampliacao da geracao limpa.",
+      "chamber_url": "https://www.camara.leg.br/proposicoesWeb/fichadetramitacao?idProposicao=2006",
+      "last_vote_at": "2024-06-05T20:00:00Z",
+      "theme_slugs": ["economia", "meio-ambiente"],
+      "raw_payload": {
+        "descricaoTipo": "Projeto de Lei",
+        "dataApresentacao": "2024-03-02T10:15:00Z",
+        "ementaDetalhada": "Institui diretrizes para transicao energetica com metas de ampliacao da geracao limpa.",
+        "keywords": "energia,clima,industria",
+        "statusProposicao": {
+          "dataHora": "2024-06-05T20:00:00Z",
+          "siglaOrgao": "PLEN",
+          "descricaoTramitacao": "Aprovacao de Proposicao (Plenario)",
+          "descricaoSituacao": "Aprovado com destaques",
+          "despacho": "Texto-base aprovado e destaques apreciados em seguida."
+        }
+      }
+    },
+    {
+      "key": "conectividade_escolar",
+      "camara_id": 2007,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/2007",
+      "type_acronym": "PL",
+      "type_code": 139,
+      "number": 88,
+      "year": 2022,
+      "ementa": "Amplia a conectividade escolar em redes publicas de ensino.",
+      "chamber_url": "https://www.camara.leg.br/proposicoesWeb/fichadetramitacao?idProposicao=2007",
+      "last_vote_at": "2024-03-21T17:40:00Z",
+      "theme_slugs": ["educacao", "infraestrutura"],
+      "raw_payload": {
+        "descricaoTipo": "Projeto de Lei",
+        "dataApresentacao": "2022-04-11T09:10:00Z",
+        "ementaDetalhada": "Amplia a conectividade escolar e a infraestrutura digital em redes publicas de ensino.",
+        "keywords": "educacao,conectividade,internet",
+        "statusProposicao": {
+          "dataHora": "2024-03-21T17:40:00Z",
+          "siglaOrgao": "PLEN",
+          "descricaoTramitacao": "Aprovacao de Proposicao (Plenario)",
+          "descricaoSituacao": "Aprovado",
+          "despacho": "Aprovado o projeto e encaminhado para revisao do Senado."
+        }
+      }
+    },
+    {
+      "key": "saneamento_bacias",
+      "camara_id": 2008,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/2008",
+      "type_acronym": "PL",
+      "type_code": 139,
+      "number": 541,
+      "year": 2023,
+      "ementa": "Cria programa de recuperacao de bacias e ampliacao do saneamento regional.",
+      "chamber_url": "https://www.camara.leg.br/proposicoesWeb/fichadetramitacao?idProposicao=2008",
+      "last_vote_at": "2024-02-18T14:20:00Z",
+      "theme_slugs": ["saude", "infraestrutura"],
+      "raw_payload": {
+        "descricaoTipo": "Projeto de Lei",
+        "dataApresentacao": "2023-08-09T14:00:00Z",
+        "ementaDetalhada": "Cria programa de recuperacao de bacias e ampliacao do saneamento regional.",
+        "keywords": "saneamento,agua,infraestrutura",
+        "statusProposicao": {
+          "dataHora": "2024-02-18T14:20:00Z",
+          "siglaOrgao": "PLEN",
+          "descricaoTramitacao": "Aprovacao de Proposicao (Plenario)",
+          "descricaoSituacao": "Aprovado",
+          "despacho": "Aprovado o texto principal e rejeitadas emendas supressivas."
+        }
+      }
+    },
+    {
+      "key": "sem_votacao_nominal",
+      "camara_id": 2009,
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/2009",
+      "type_acronym": "PL",
+      "type_code": 139,
+      "number": 900,
+      "year": 2024,
+      "ementa": "Cria programa sem votacao nominal para testar bloqueio de opiniao.",
+      "chamber_url": "https://www.camara.leg.br/proposicoesWeb/fichadetramitacao?idProposicao=2009",
+      "last_vote_at": null,
+      "theme_slugs": ["educacao"],
+      "raw_payload": {
+        "descricaoTipo": "Projeto de Lei",
+        "dataApresentacao": "2024-06-01T10:00:00Z",
+        "statusProposicao": {
+          "dataHora": "2024-06-02T10:00:00Z",
+          "descricaoSituacao": "Aguardando despacho inicial."
+        }
+      }
+    }
+  ],
+  "voting_sessions": [
+    {
+      "key": "educacao_transparencia_principal",
+      "camara_id": "dev-2001-a",
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/votacoes/dev-2001-a",
+      "proposition_key": "educacao_transparencia",
+      "start_at": "2024-06-15T18:00:00Z",
+      "end_at": null,
+      "description": "Votacao nominal do programa de transparencia educacional",
+      "result": "Aprovado",
+      "participation_rate": 0.75,
+      "votes": {
+        "ana": "SIM",
+        "bruno": "SIM",
+        "carla": "NAO",
+        "diego": "AUSENCIA",
+        "elisa": "ABSTENCAO",
+        "fabio": "SIM",
+        "gabriela": "NAO",
+        "henrique": "AUSENCIA"
+      }
+    },
+    {
+      "key": "educacao_transparencia_destaque",
+      "camara_id": "dev-2001-b",
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/votacoes/dev-2001-b",
+      "proposition_key": "educacao_transparencia",
+      "start_at": "2024-06-14T15:30:00Z",
+      "end_at": null,
+      "description": "Destaque sobre regras de publicacao de dados educacionais",
+      "result": "Rejeitado",
+      "participation_rate": 0.62,
+      "votes": {
+        "ana": "NAO",
+        "bruno": "SIM",
+        "carla": "SIM",
+        "diego": "ABSTENCAO",
+        "elisa": "SIM",
+        "fabio": "NAO",
+        "gabriela": "AUSENCIA",
+        "henrique": "SIM"
+      }
+    },
+    {
+      "key": "regras_fiscais_plenario",
+      "camara_id": "dev-2002-a",
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/votacoes/dev-2002-a",
+      "proposition_key": "regras_fiscais",
+      "start_at": "2024-06-10T21:00:00Z",
+      "end_at": null,
+      "description": "Votacao nominal das regras fiscais",
+      "result": "Aprovado",
+      "participation_rate": 0.75,
+      "votes": {
+        "ana": "SIM",
+        "bruno": "NAO",
+        "carla": "SIM",
+        "diego": "SIM",
+        "elisa": "ABSTENCAO",
+        "fabio": "NAO",
+        "gabriela": "AUSENCIA",
+        "henrique": "SIM"
+      }
+    },
+    {
+      "key": "financiamento_saude_plenario",
+      "camara_id": "dev-2003-a",
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/votacoes/dev-2003-a",
+      "proposition_key": "financiamento_saude",
+      "start_at": "2024-05-18T16:00:00Z",
+      "end_at": null,
+      "description": "Votacao nominal do financiamento da saude",
+      "result": "Aprovado",
+      "participation_rate": 0.75,
+      "votes": {
+        "ana": "NAO",
+        "bruno": "ABSTENCAO",
+        "carla": "SIM",
+        "diego": "AUSENCIA",
+        "elisa": "SIM",
+        "fabio": "SIM",
+        "gabriela": "NAO",
+        "henrique": "SIM"
+      }
+    },
+    {
+      "key": "seguranca_publica_plenario",
+      "camara_id": "dev-2004-a",
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/votacoes/dev-2004-a",
+      "proposition_key": "seguranca_publica",
+      "start_at": "2024-04-29T15:00:00Z",
+      "end_at": null,
+      "description": "Votacao nominal das medidas de seguranca publica",
+      "result": "Aprovado",
+      "participation_rate": 0.75,
+      "votes": {
+        "ana": "ABSTENCAO",
+        "bruno": "SIM",
+        "carla": "AUSENCIA",
+        "diego": "NAO",
+        "elisa": "SIM",
+        "fabio": "NAO",
+        "gabriela": "SIM",
+        "henrique": "AUSENCIA"
+      }
+    },
+    {
+      "key": "infraestrutura_regional_plenario",
+      "camara_id": "dev-2005-a",
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/votacoes/dev-2005-a",
+      "proposition_key": "infraestrutura_regional",
+      "start_at": "2024-05-30T18:30:00Z",
+      "end_at": null,
+      "description": "Votacao nominal de infraestrutura regional",
+      "result": "Aprovado",
+      "participation_rate": 0.75,
+      "votes": {
+        "ana": "SIM",
+        "bruno": "AUSENCIA",
+        "carla": "NAO",
+        "diego": "SIM",
+        "elisa": "SIM",
+        "fabio": "ABSTENCAO",
+        "gabriela": "NAO",
+        "henrique": "SIM"
+      }
+    },
+    {
+      "key": "transicao_energetica_plenario",
+      "camara_id": "dev-2006-a",
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/votacoes/dev-2006-a",
+      "proposition_key": "transicao_energetica",
+      "start_at": "2024-06-05T20:00:00Z",
+      "end_at": null,
+      "description": "Votacao nominal da transicao energetica",
+      "result": "Aprovado",
+      "participation_rate": 0.88,
+      "votes": {
+        "ana": "SIM",
+        "bruno": "NAO",
+        "carla": "SIM",
+        "diego": "ABSTENCAO",
+        "elisa": "SIM",
+        "fabio": "AUSENCIA",
+        "gabriela": "SIM",
+        "henrique": "NAO"
+      }
+    },
+    {
+      "key": "transicao_energetica_destaque",
+      "camara_id": "dev-2006-b",
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/votacoes/dev-2006-b",
+      "proposition_key": "transicao_energetica",
+      "start_at": "2024-06-05T21:10:00Z",
+      "end_at": null,
+      "description": "Destaque sobre incentivos a geracao limpa",
+      "result": "Aprovado",
+      "participation_rate": 0.75,
+      "votes": {
+        "ana": "NAO",
+        "bruno": "NAO",
+        "carla": "SIM",
+        "diego": "SIM",
+        "elisa": "ABSTENCAO",
+        "fabio": "SIM",
+        "gabriela": "AUSENCIA",
+        "henrique": "SIM"
+      }
+    },
+    {
+      "key": "conectividade_escolar_plenario",
+      "camara_id": "dev-2007-a",
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/votacoes/dev-2007-a",
+      "proposition_key": "conectividade_escolar",
+      "start_at": "2024-03-21T17:40:00Z",
+      "end_at": null,
+      "description": "Votacao nominal da conectividade escolar",
+      "result": "Aprovado",
+      "participation_rate": 0.75,
+      "votes": {
+        "ana": "SIM",
+        "bruno": "SIM",
+        "carla": "ABSTENCAO",
+        "diego": "AUSENCIA",
+        "elisa": "NAO",
+        "fabio": "SIM",
+        "gabriela": "SIM",
+        "henrique": "NAO"
+      }
+    },
+    {
+      "key": "saneamento_bacias_plenario",
+      "camara_id": "dev-2008-a",
+      "uri": "https://dadosabertos.camara.leg.br/api/v2/votacoes/dev-2008-a",
+      "proposition_key": "saneamento_bacias",
+      "start_at": "2024-02-18T14:20:00Z",
+      "end_at": null,
+      "description": "Votacao nominal da recuperacao de bacias",
+      "result": "Aprovado",
+      "participation_rate": 0.75,
+      "votes": {
+        "ana": "SIM",
+        "bruno": "ABSTENCAO",
+        "carla": "SIM",
+        "diego": "NAO",
+        "elisa": "AUSENCIA",
+        "fabio": "SIM",
+        "gabriela": "NAO",
+        "henrique": "SIM"
+      }
+    }
+  ],
+  "claims": [
+    {
+      "legislator_key": "ana",
+      "official_subject": "official:300001"
+    },
+    {
+      "legislator_key": "gabriela",
+      "official_subject": "official:300007"
+    }
+  ],
+  "justifications": [
+    {
+      "session_key": "educacao_transparencia_principal",
+      "legislator_key": "ana",
+      "source_url": "https://www.camara.leg.br/noticias/dev-justificativa-educacao",
+      "text": "Justificativa publica de teste para a aprovacao do programa de transparencia educacional."
+    },
+    {
+      "session_key": "transicao_energetica_plenario",
+      "legislator_key": "gabriela",
+      "source_url": "https://www.camara.leg.br/noticias/dev-justificativa-energia",
+      "text": "Justificativa publica de teste para a ampliacao de investimentos em energia limpa."
+    }
+  ]
+}

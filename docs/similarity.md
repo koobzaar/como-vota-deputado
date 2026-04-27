@@ -6,12 +6,14 @@ theme weights.
 
 ## Inputs
 
-For a user `U` and legislator `L`, consider only propositions where the user has an explicit preference:
+For a user `U` and legislator `L`, consider only propositions where the user has an active explicit preference:
 
 - User preference: `u_i in {+1, -1}`.
 - Legislator vote: `l_i in {+1, -1, 0, absence}`.
 - Session participation rate: `P(i) in [0, 1]`.
 - Effective theme weight: `w_i in {0.5, 1.0, 2.0}`.
+
+Inactive soft-deleted user votes remain stored in the database for auditability, but they must never contribute to similarity inputs or outputs.
 
 ## Piecewise Accordance
 

@@ -94,6 +94,18 @@ export async function apiPut<T>(path: string, token: string, body: unknown): Pro
   return (await response.json()) as T;
 }
 
+export async function apiDelete(path: string, token: string): Promise<void> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (!response.ok) {
+    throw new Error(`DELETE ${path} failed with status ${response.status}`);
+  }
+}
+
 export async function loadRealDataContext(): Promise<RealDataContext> {
   const propositions = await apiGet<Page<PropositionSummary>>(
     "/api/v1/propositions?sort=recent_vote&size=50",

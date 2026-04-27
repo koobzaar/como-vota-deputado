@@ -134,6 +134,7 @@ docker compose exec api astraea-dev-seed --reset
 ```
 
 O seed é determinístico e cobre todos os estados necessários para os testes E2E: proposições, temas, sessões de votação, todos os estados de voto (Sim/Não/Abstenção/Ausência), deputados com e sem foto, votos de usuário, pesos de tema, estado vazio de analytics e ao menos uma justificativa de deputado verificado.
+Ele usa um snapshot offline inspirado em dados oficiais da Camara para a parte legislativa e Faker para gerar um volume maior de usuarios, votos e pesos de tema reproduziveis.
 
 > [!NOTE]
 > O seed de desenvolvimento é independente do ETL da Câmara. Para ingerir dados reais, use o comando ETL descrito abaixo.

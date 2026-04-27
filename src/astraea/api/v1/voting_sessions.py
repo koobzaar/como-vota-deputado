@@ -5,9 +5,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from astraea.api.deps import SessionDep
+from astraea.api.proposition_data import proposition_summary
 from astraea.api.schemas import (
-    PropositionSummary,
-    ThemeSummary,
     VoteJustificationRead,
     VoteRead,
     VotingSessionDetail,
@@ -30,6 +29,9 @@ async def get_voting_session(
                 selectinload(VotingSession.proposition)
                 .selectinload(Proposition.theme_links)
                 .selectinload(PropositionTheme.theme),
+                selectinload(VotingSession.proposition)
+                .selectinload(Proposition.voting_sessions)
+                .selectinload(VotingSession.votes),
                 selectinload(VotingSession.votes).selectinload(Vote.legislator),
                 selectinload(VotingSession.votes).selectinload(Vote.justification),
             )
@@ -40,15 +42,6 @@ async def get_voting_session(
 
     votes = sorted(row.votes, key=lambda vote: (vote.uf or "", vote.legislator_name or ""))
     proposition = row.proposition
-    proposition_themes = [
-        ThemeSummary(
-            slug=link.theme.slug,
-            name=link.theme.name,
-            description=link.theme.description,
-        )
-        for link in sorted(proposition.theme_links, key=lambda item: item.theme.name)
-        if link.theme.is_active
-    ]
     return VotingSessionDetail(
         id=row.camara_id,
         start_at=row.start_at,
@@ -56,18 +49,7 @@ async def get_voting_session(
         description=row.description,
         result=row.result,
         participation_rate=row.participation_rate,
-        proposition=PropositionSummary(
-            id=proposition.camara_id,
-            type_acronym=proposition.type_acronym,
-            type_code=proposition.type_code,
-            number=proposition.number,
-            year=proposition.year,
-            ementa=proposition.ementa,
-            chamber_url=proposition.chamber_url,
-            last_vote_at=proposition.last_vote_at,
-            interaction_count=proposition.interaction_count,
-            themes=proposition_themes,
-        ),
+        proposition=proposition_summary(proposition),
         votes=[
             VoteRead(
                 legislator_id=vote.legislator.camara_id,

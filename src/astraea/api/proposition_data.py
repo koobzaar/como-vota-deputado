@@ -23,7 +23,7 @@ def proposition_theme_summaries(row: Proposition) -> list[ThemeSummary]:
 
 
 def current_user_vote_summary(row: UserVote | None) -> CurrentUserVoteSummary | None:
-    if row is None:
+    if row is None or not row.active:
         return None
     return CurrentUserVoteSummary(value=row.value, weight=row.weight, updated_at=row.updated_at)
 
@@ -83,4 +83,3 @@ def proposition_summary(
         latest_nominal_session=latest_nominal_session(row),
         current_user_vote=current_user_vote_summary(current_user_vote),
     )
-

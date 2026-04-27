@@ -155,9 +155,15 @@ async def test_voting_session_detail_preserves_absence(
 ) -> None:
     response = await api_client.get("/api/v1/voting-sessions/123-abc")
     assert response.status_code == 200
-    votes = response.json()["votes"]
+    body = response.json()
+    votes = body["votes"]
     assert {vote["value"] for vote in votes} == {"SIM", "AUSENCIA"}
-    assert response.json()["participation_rate"] == 0.5
+    assert body["participation_rate"] == 0.5
+    assert body["proposition"]["has_nominal_voting_sessions"] is True
+    assert body["proposition"]["nominal_voting_sessions_count"] == 1
+    assert body["proposition"]["latest_nominal_session"]["id"] == "123-abc"
+    assert body["proposition"]["latest_nominal_session"]["vote_totals"]["sim"] == 1
+    assert body["proposition"]["latest_nominal_session"]["vote_totals"]["ausencia"] == 1
 
 
 @pytest.mark.asyncio
@@ -286,4 +292,3 @@ async def test_proposition_smart_search(
     items = resp.json()["items"]
     ids = [item["id"] for item in items]
     assert ids.index(200) < ids.index(202)  # exact before same-type-year
-

@@ -248,6 +248,7 @@ async def get_proposition(
                 select(UserVote).where(
                     UserVote.user_id == current_user.id,
                     UserVote.proposition_id == row.id,
+                    UserVote.active.is_(True),
                 )
             )
         ).scalar_one_or_none()
@@ -293,6 +294,7 @@ async def _current_user_vote_map(
             select(UserVote).where(
                 UserVote.user_id == current_user.id,
                 UserVote.proposition_id.in_(proposition_ids),
+                UserVote.active.is_(True),
             )
         )
     ).scalars().all()

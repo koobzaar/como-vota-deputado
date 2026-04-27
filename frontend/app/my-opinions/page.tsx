@@ -56,6 +56,16 @@ export default function MyOpinionsPage() {
     await load();
   }
 
+  async function removeVote(propositionId: number) {
+    setStatus("Removing vote...");
+    await apiFetch<void>(`/api/v1/me/votes/${propositionId}`, {
+      auth: true,
+      method: "DELETE",
+    });
+    setVotes((current) => current.filter((vote) => vote.proposition.id !== propositionId));
+    setStatus("Vote removed");
+  }
+
   async function updateThemeWeight(slug: string, weight: WeightValue) {
     setStatus("Saving theme weight...");
     const saved = await apiFetch<ThemeWeight>(`/api/v1/me/theme-weights/${slug}`, {
@@ -80,8 +90,8 @@ export default function MyOpinionsPage() {
         <h1 className="text-2xl font-bold">My Opinions</h1>
         <p className="mt-2 text-slate-700">
           Proposition weights are stored by the backend, but the default similarity ranking is
-          driven primarily by theme weights. Votes can be changed here, but not deleted because the
-          backend has no delete endpoint for user votes.
+          driven primarily by theme weights. Removing an opinion marks it inactive, and inactive
+          opinions no longer affect your saved votes or similarity results.
         </p>
         <Link className="mt-3 inline-block underline" href="/similarity">
           View similarity results
@@ -93,7 +103,7 @@ export default function MyOpinionsPage() {
         <h2 className="text-xl font-bold">Votes</h2>
         {votes.length === 0 ? <EmptyState message="You have not registered opinions yet." /> : null}
         {votes.map((vote) => (
-          <VoteEditor key={vote.proposition.id} onSave={updateVote} vote={vote} />
+          <VoteEditor key={vote.proposition.id} onRemove={removeVote} onSave={updateVote} vote={vote} />
         ))}
       </section>
 
@@ -136,9 +146,11 @@ export default function MyOpinionsPage() {
 function VoteEditor({
   vote,
   onSave,
+  onRemove,
 }: {
   vote: UserVote;
   onSave: (propositionId: number, value: UserVoteValue, weight: WeightValue) => Promise<void>;
+  onRemove: (propositionId: number) => Promise<void>;
 }) {
   const [value, setValue] = useState<UserVoteValue>(vote.value);
   const [weight, setWeight] = useState<WeightValue>(vote.weight as WeightValue);
@@ -181,6 +193,13 @@ function VoteEditor({
           type="button"
         >
           Save
+        </button>
+        <button
+          className="rounded border border-slate-300 px-3 py-2"
+          onClick={() => onRemove(vote.proposition.id)}
+          type="button"
+        >
+          Remove opinion
         </button>
       </div>
     </article>

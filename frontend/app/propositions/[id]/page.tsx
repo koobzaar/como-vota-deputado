@@ -164,17 +164,21 @@ export default function PropositionDetailPage() {
           currentVote={detail.current_user_vote}
           disabledReason="This proposition has no nominal Chamber voting sessions yet, so your opinion cannot be saved."
           enabled={detail.has_nominal_voting_sessions}
-          onSaved={(vote: UserVote) =>
+          onSaved={(vote: UserVote | null) =>
             setDetail((current) =>
               current
                 ? {
                     ...current,
-                    current_user_vote: {
-                      value: vote.value,
-                      weight: vote.weight,
-                      updated_at: vote.updated_at,
-                    },
-                    interaction_count: vote.proposition.interaction_count,
+                    current_user_vote: vote
+                      ? {
+                          value: vote.value,
+                          weight: vote.weight,
+                          updated_at: vote.updated_at,
+                        }
+                      : null,
+                    interaction_count: vote
+                      ? vote.proposition.interaction_count
+                      : Math.max(0, current.interaction_count - 1),
                   }
                 : current,
             )

@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -284,6 +285,12 @@ class UserVote(TimestampMixin, Base):
     )
     value: Mapped[UserVoteValue] = mapped_column(String(20), index=True, nullable=False)
     weight: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=true(),
+        nullable=False,
+    )
 
     user: Mapped[User] = relationship(back_populates="votes")
     proposition: Mapped[Proposition] = relationship(back_populates="user_votes", lazy="selectin")

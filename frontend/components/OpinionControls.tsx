@@ -9,7 +9,7 @@ import type { CurrentUserVoteSummary, UserVote, UserVoteValue, WeightValue } fro
 type OpinionControlsProps = {
   propositionId: number;
   currentVote?: CurrentUserVoteSummary | null;
-  onSaved?: (vote: UserVote) => void;
+  onSaved?: (vote: UserVote | null) => void;
   compact?: boolean;
   enabled?: boolean;
   disabledReason?: string;
@@ -50,6 +50,24 @@ export function OpinionControls({
         return;
       }
       setStatus(caught instanceof Error ? caught.message : "Failed to save opinion");
+    }
+  }
+
+  async function removeVote() {
+    try {
+      setStatus("Removing...");
+      await apiFetch<void>(`/api/v1/me/votes/${propositionId}`, {
+        auth: true,
+        method: "DELETE",
+      });
+      setStatus("Opinion removed");
+      onSaved?.(null);
+    } catch (caught) {
+      if (caught instanceof ApiError && typeof caught.detail === "string") {
+        setStatus(caught.detail);
+        return;
+      }
+      setStatus(caught instanceof Error ? caught.message : "Failed to remove opinion");
     }
   }
 
@@ -99,6 +117,15 @@ export function OpinionControls({
         <button className="rounded bg-slate-950 px-3 py-2 text-white" onClick={saveVote} type="button">
           Save opinion
         </button>
+        {currentVote ? (
+          <button
+            className="rounded border border-slate-300 px-3 py-2"
+            onClick={removeVote}
+            type="button"
+          >
+            Remove opinion
+          </button>
+        ) : null}
       </div>
       {status ? <p className="mt-2 text-sm text-slate-600">{status}</p> : null}
     </section>

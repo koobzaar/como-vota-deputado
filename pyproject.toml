@@ -9,6 +9,7 @@ description = "Backend for Astraea, a Brazilian legislative transparency platfor
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+  "Faker>=30",
   "alembic>=1.14",
   "asyncpg>=0.30",
   "fastapi>=0.115",
@@ -29,7 +30,11 @@ dev = [
 
 [project.scripts]
 astraea-api = "astraea.main:run"
+astraea-dev-seed = "astraea.dev_seed:main"
 astraea-etl = "astraea.etl.cli:main"
+
+[tool.hatch.build]
+include = ["src/astraea/dev_seed_snapshot.json"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/astraea"]

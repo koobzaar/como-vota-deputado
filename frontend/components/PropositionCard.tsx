@@ -7,7 +7,7 @@ import type { PropositionSummary, UserVote } from "@/lib/types";
 type PropositionCardProps = {
   proposition: PropositionSummary;
   showOpinionControls?: boolean;
-  onSaved?: (vote: UserVote) => void;
+  onSaved?: (vote: UserVote | null) => void;
   themeHrefBuilder?: (slug: string) => string;
 };
 

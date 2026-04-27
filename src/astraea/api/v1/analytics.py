@@ -27,7 +27,11 @@ async def get_proposition_uf_analytics(
         await session.execute(
             select(User.uf, UserVote.value, func.count(UserVote.id))
             .join(User, UserVote.user_id == User.id)
-            .where(UserVote.proposition_id == proposition.id, User.uf.is_not(None))
+            .where(
+                UserVote.proposition_id == proposition.id,
+                UserVote.active.is_(True),
+                User.uf.is_not(None),
+            )
             .group_by(User.uf, UserVote.value)
         )
     ).all()
