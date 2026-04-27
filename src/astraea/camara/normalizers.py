@@ -1,20 +1,10 @@
 from __future__ import annotations
 
 import datetime as dt
-import re
-import unicodedata
 from typing import Any
 
 from astraea.db.models import VoteValue
-
-
-def strip_accents(value: str) -> str:
-    normalized = unicodedata.normalize("NFKD", value)
-    return "".join(ch for ch in normalized if not unicodedata.combining(ch))
-
-
-def normalize_key(value: str) -> str:
-    return re.sub(r"\s+", " ", strip_accents(value)).strip().upper()
+from astraea.text import normalize_key
 
 
 def normalize_vote_value(raw_value: str | None) -> VoteValue:
@@ -91,7 +81,7 @@ def deputy_camara_id(payload: dict[str, Any]) -> int | None:
 
 def deputy_name(payload: dict[str, Any]) -> str | None:
     deputy = deputy_payload(payload)
-    return deputy.get("nome") or deputy.get("nomeParlamentar")
+    return deputy.get("nome") or deputy.get("nomeParlamentar") or payload.get("nomeDeputado")
 
 
 def deputy_party(payload: dict[str, Any]) -> str | None:

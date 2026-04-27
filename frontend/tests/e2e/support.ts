@@ -60,11 +60,21 @@ type LegislatorDetail = LegislatorSummary & {
   terms: Array<{ legislature_id: number }>;
 };
 
+type LegislatorFullProfile = {
+  header: {
+    name: string;
+    civil_name: string | null;
+  };
+  selected_year: number;
+  available_years: number[];
+};
+
 export type RealDataContext = {
   proposition: PropositionSummary;
   propositionDetail: PropositionDetail;
   votingSession: VotingSessionDetail;
   deputy: LegislatorDetail;
+  deputyFullProfile: LegislatorFullProfile;
   theme: ThemeSummary | null;
   themes: ThemeSummary[];
 };
@@ -128,6 +138,9 @@ export async function loadRealDataContext(): Promise<RealDataContext> {
   }
 
   const deputy = await apiGet<LegislatorDetail>(`/api/v1/legislators/${referenceVote.legislator_id}`);
+  const deputyFullProfile = await apiGet<LegislatorFullProfile>(
+    `/api/v1/legislators/${referenceVote.legislator_id}/full-profile`,
+  );
   const themes = await apiGet<ThemeSummary[]>("/api/v1/themes");
 
   return {
@@ -135,6 +148,7 @@ export async function loadRealDataContext(): Promise<RealDataContext> {
     propositionDetail,
     votingSession,
     deputy,
+    deputyFullProfile,
     theme: proposition.themes[0] || themes[0] || null,
     themes,
   };

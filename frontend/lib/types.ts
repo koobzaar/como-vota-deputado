@@ -210,6 +210,161 @@ export type LegislatorDetail = LegislatorSummary & {
   votes_size: number;
 };
 
+export type SectionState = "AVAILABLE" | "EMPTY" | "UNAVAILABLE";
+
+export type CountMetric = {
+  state: SectionState;
+  count: number | null;
+  detail: string | null;
+};
+
+export type LegislatorOfficialLink = {
+  label: string;
+  url: string;
+};
+
+export type LegislatorProfileHeader = {
+  id: number;
+  name: string;
+  civil_name: string | null;
+  photo_url: string | null;
+  party: string | null;
+  uf: string | null;
+  legislature_id: number | null;
+  legislature_period: string | null;
+  mandate_label: string | null;
+  status_label: string | null;
+  email: string | null;
+  phone: string | null;
+  address: string | null;
+  birth_date: string | null;
+  birth_place: string | null;
+  education: string | null;
+  website: string | null;
+  official_page_url: string;
+  links: LegislatorOfficialLink[];
+};
+
+export type LegislatorSpeech = {
+  occurred_at: string | null;
+  speech_type: string | null;
+  summary: string | null;
+  keywords: string[];
+  text_url: string | null;
+  audio_url: string | null;
+  video_url: string | null;
+};
+
+export type LegislatorEvent = {
+  id: number;
+  description_type: string | null;
+  description: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  situation: string | null;
+  organ_labels: string[];
+  location: string | null;
+  record_url: string | null;
+};
+
+export type LegislatorAuthoredProposition = {
+  id: number;
+  label: string;
+  ementa: string | null;
+  presented_at: string | null;
+};
+
+export type LegislatorActivity = {
+  authored_propositions: CountMetric;
+  nominal_votes: CountMetric;
+};
+
+export type LegislatorMembership = {
+  camara_orgao_id: number;
+  orgao_sigla: string | null;
+  orgao_nome: string | null;
+  cargo: string | null;
+  start_date: string | null;
+  end_date: string | null;
+};
+
+export type LegislatorMembershipSection = {
+  state: SectionState;
+  titular: LegislatorMembership[];
+  suplente: LegislatorMembership[];
+  others: LegislatorMembership[];
+};
+
+export type LegislatorRole = {
+  title: string;
+  bancada_name: string | null;
+  bancada_type: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+};
+
+export type LegislatorRolesSection = {
+  state: SectionState;
+  items: LegislatorRole[];
+};
+
+export type LegislatorOccupation = {
+  title: string | null;
+  entity: string | null;
+  entity_uf: string | null;
+  entity_country: string | null;
+  start_year: number | null;
+  end_year: number | null;
+};
+
+export type LegislatorProfession = {
+  title: string;
+  cod_tipo_profissao: number | null;
+  recorded_at: string | null;
+};
+
+export type LegislatorHistoricalStatus = {
+  occurred_at: string | null;
+  legislature_id: number | null;
+  party: string | null;
+  uf: string | null;
+  status: string | null;
+  electoral_condition: string | null;
+  description: string | null;
+};
+
+export type LegislatorFrente = {
+  id: number;
+  title: string;
+  legislature_id: number | null;
+};
+
+export type MonthlyAmount = {
+  month: number;
+  amount: number;
+};
+
+export type CategoryAmount = {
+  category: string;
+  amount: number;
+};
+
+export type LegislatorExpenseSummary = {
+  state: SectionState;
+  total_spent: number;
+  records_count: number;
+  monthly_totals: MonthlyAmount[];
+  top_categories: CategoryAmount[];
+};
+
+export type LegislatorFullProfile = {
+  header: LegislatorProfileHeader;
+  available_years: number[];
+  selected_year: number;
+  activity: LegislatorActivity;
+  parliamentary_expenses: LegislatorExpenseSummary;
+};
+
 export type UserProfile = {
   id: number;
   uf: string | null;

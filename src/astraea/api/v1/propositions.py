@@ -29,14 +29,14 @@ router = APIRouter()
 # ── Smart search patterns ────────────────────────────────────────────────────
 # "PEC 3/2021", "PL 1234/2020", "MPV 1234 2023", "pec3/2021"
 _PROP_REF_RE = re.compile(
-    r"^\s*(?P<type>[A-Za-z]{2,5})\s*"
+    r"(?<![A-Za-z0-9])(?P<type>[A-Za-z]{2,5})\s*"
     r"(?P<number>\d{1,5})\s*[/\s]\s*"
-    r"(?P<year>\d{4})\s*$"
+    r"(?P<year>\d{4})(?!\d)"
 )
 # Number-only: "3/2021" (type may come from the dropdown)
 _NUM_YEAR_RE = re.compile(
-    r"^\s*(?P<number>\d{1,5})\s*[/\s]\s*"
-    r"(?P<year>\d{4})\s*$"
+    r"(?<![A-Za-z0-9])(?P<number>\d{1,5})\s*[/\s]\s*"
+    r"(?P<year>\d{4})(?!\d)"
 )
 
 
@@ -49,14 +49,14 @@ class _ParsedRef:
 
 def _parse_search(raw: str) -> _ParsedRef | None:
     """Try to extract a structured proposition reference from free text."""
-    m = _PROP_REF_RE.match(raw)
+    m = _PROP_REF_RE.search(raw)
     if m:
         return _ParsedRef(
             type_acronym=m.group("type").upper(),
             number=int(m.group("number")),
             year=int(m.group("year")),
         )
-    m = _NUM_YEAR_RE.match(raw)
+    m = _NUM_YEAR_RE.search(raw)
     if m:
         return _ParsedRef(
             type_acronym=None,

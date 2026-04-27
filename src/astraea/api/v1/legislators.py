@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -12,6 +12,7 @@ from astraea.api.deps import CurrentOfficialLegislatorDep, SessionDep
 from astraea.api.schemas import (
     LegislatorClaimRead,
     LegislatorDetail,
+    LegislatorFullProfile,
     LegislatorOrgaoRead,
     LegislatorSummary,
     LegislatorTermRead,
@@ -20,6 +21,7 @@ from astraea.api.schemas import (
     VoteJustificationRead,
     VoteJustificationWrite,
 )
+from astraea.camara.deputy_profiles import load_legislator_full_profile
 from astraea.camara.normalizers import infer_legislature_id
 from astraea.db.models import (
     Legislator,
@@ -30,6 +32,7 @@ from astraea.db.models import (
     Vote,
     VotingSession,
 )
+from astraea.text import normalize_key
 
 router = APIRouter()
 
@@ -77,9 +80,9 @@ async def list_legislators(
     if uf:
         stmt = stmt.where(Legislator.current_uf == uf.upper())
     if party:
-        stmt = stmt.where(Legislator.current_party == party.upper())
+        stmt = stmt.where(Legislator.current_party_normalized.contains(normalize_key(party)))
     if name:
-        stmt = stmt.where(Legislator.name.ilike(f"%{name}%"))
+        stmt = stmt.where(Legislator.name_normalized.contains(normalize_key(name)))
     if legislature_id:
         stmt = (
             stmt.join(LegislatorTerm)
@@ -270,3 +273,34 @@ async def get_legislator(
         votes_page=votes_page,
         votes_size=votes_size,
     )
+
+
+@router.get("/{legislator_id}/full-profile", response_model=LegislatorFullProfile)
+async def get_legislator_full_profile(
+    request: Request,
+    legislator_id: int,
+    session: SessionDep,
+    year: Annotated[int | None, Query(ge=1900, le=2100)] = None,
+) -> LegislatorFullProfile:
+    row = (
+        await session.execute(
+            select(Legislator)
+            .where(Legislator.camara_id == legislator_id)
+            .options(
+                selectinload(Legislator.terms),
+                selectinload(Legislator.orgaos),
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Legislator not found")
+
+    try:
+        return await load_legislator_full_profile(
+            legislator=row,
+            session=session,
+            settings=request.app.state.settings,
+            selected_year=year,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

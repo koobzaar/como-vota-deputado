@@ -34,7 +34,10 @@ async def load_proposition_extra_data(
     )
 
     if extras.full_text:
-        extras.full_text_status = _persisted_string(payload, "textoInteiroTeorStatus", "full_text_status") or "AVAILABLE"
+        extras.full_text_status = (
+            _persisted_string(payload, "textoInteiroTeorStatus", "full_text_status")
+            or "AVAILABLE"
+        )
     elif extras.full_text_source_url and _persisted_string(payload, "full_text_status") == "FAILED":
         extras.full_text_status = "FAILED"
 
@@ -131,7 +134,8 @@ async def _pdf_bytes_to_text(pdf_bytes: bytes) -> str | None:
         )
         _, stderr = await process.communicate()
         if process.returncode != 0:
-            raise RuntimeError(stderr.decode("utf-8", errors="ignore").strip() or "pdftotext failed")
+            message = stderr.decode("utf-8", errors="ignore").strip()
+            raise RuntimeError(message or "pdftotext failed")
         target.seek(0)
         text = target.read().decode("utf-8", errors="ignore").strip()
         return text or None

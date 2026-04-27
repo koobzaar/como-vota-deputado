@@ -20,6 +20,9 @@ def test_alembic_upgrade_head_with_sqlite(tmp_path: Path, monkeypatch) -> None:
             row[1]: {"notnull": row[3], "default": row[4]}
             for row in connection.execute("pragma table_info(user_votes)").fetchall()
         }
+        legislator_columns = {
+            row[1] for row in connection.execute("pragma table_info(legislators)").fetchall()
+        }
         connection.execute("insert into users (auth_subject) values ('migration-user')")
         connection.execute(
             """
@@ -38,3 +41,5 @@ def test_alembic_upgrade_head_with_sqlite(tmp_path: Path, monkeypatch) -> None:
     assert user_votes_columns["active"]["notnull"] == 1
     assert user_votes_columns["active"]["default"] in {"1", "true", "TRUE"}
     assert inserted_vote == (1.0, 1)
+    assert "name_normalized" in legislator_columns
+    assert "current_party_normalized" in legislator_columns

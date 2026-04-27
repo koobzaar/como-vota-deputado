@@ -171,7 +171,9 @@ Important fields:
 | `camara_id` | Câmara deputy identifier, unique and exposed through API responses. |
 | `uri` | Câmara API URI when available. |
 | `name` | Deputy name. |
+| `name_normalized` | Accent-insensitive uppercase search key for deputy name. |
 | `current_party` | Current or most recently observed party acronym. |
+| `current_party_normalized` | Accent-insensitive uppercase search key for party filtering. |
 | `current_uf` | Current or most recently observed state acronym. |
 | `current_legislature_id` | Current or most recently observed legislature ID. |
 | `photo_url` | Câmara profile image URL when available. |
@@ -226,7 +228,7 @@ Important fields:
 | `year` | Official proposition year. |
 | `ementa` | Official summary, stored verbatim. |
 | `chamber_url` | Official Câmara web page URL. |
-| `last_vote_at` | Most recent voting session timestamp known to the platform. |
+| `last_vote_at` | Most recent nominal voting session timestamp known to the platform, nullable for catalog-only propositions. |
 | `interaction_count` | Number of distinct users with an active vote for the proposition. |
 | `raw_payload` | Raw Câmara payload for auditability. |
 
@@ -527,6 +529,8 @@ CLI usage:
 astraea-etl --start-date 2019-01-01 --end-date 2019-12-31 --max-propositions 10
 ```
 
+The CLI prints progress by default, including current phase, year, file counts, throughput, and cumulative ETL totals. Use `--quiet` to suppress progress lines and print only the final summary. PostgreSQL runs use bulk upserts by default; tune chunk size with `--batch-size 5000` if memory or database parameter limits require a smaller batch.
+
 Default date range:
 
 - Start: `2019-01-01`.
@@ -536,21 +540,18 @@ High-level flow:
 
 1. Create an `ETLRun` with status `RUNNING`.
 2. Iterate years from `start_date.year` to `end_date.year`.
-3. Fetch propositions from `/proposicoes` ordered by official ID.
-4. For each proposition, fetch associated voting sessions.
-5. Skip propositions without voting sessions.
-6. Fetch proposition detail where possible.
-7. Upsert proposition.
-8. Process each voting session in the requested date range.
-9. Fetch voting session detail where possible.
-10. Fetch all individual votes for the session.
-11. Fetch active deputies for the inferred legislature.
-12. Upsert legislators and their observed term snapshots.
-13. Upsert official vote records.
-14. Insert computed `AUSENCIA` records for active deputies missing from the vote list.
-15. Compute participation rate.
-16. Update proposition `last_vote_at`.
-17. Mark the run as `SUCCESS` or `FAILED`.
+3. For each year in the date range, read the official yearly proposition file `proposicoes-{ano}.json`.
+4. Upsert every proposition in the file, including propositions with no nominal voting sessions.
+5. For each year in the date range, read the official yearly voting files `votacoes-{ano}.json`, `votacoesProposicoes-{ano}.json`, and `votacoesVotos-{ano}.json`.
+6. Use `votacoesProposicoes` to map each voting to affected propositions without walking `/votacoes` discovery endpoints.
+7. Use `votacoesVotos` as the source for individual deputy vote rows.
+8. Fetch active deputies for the inferred legislature when materializing computed absences.
+9. Upsert legislators and their observed term snapshots.
+10. Upsert official vote records.
+11. Insert computed `AUSENCIA` records for active deputies missing from the vote list.
+12. Compute participation rate.
+13. Update proposition `last_vote_at` only when a nominal voting session is stored.
+14. Mark the run as `SUCCESS` or `FAILED`.
 
 Idempotency model:
 
@@ -559,6 +560,18 @@ Idempotency model:
 - Legislators are upserted by `camara_id`.
 - Votes are upserted by `(voting_session_id, legislator_id)`.
 - Legislator terms are upserted by `(legislator_id, legislature_id, party, uf)`.
+
+Backfill runbook:
+
+1. Run Alembic migrations to the current head.
+2. Run `astraea-etl --start-date 2001-01-01 --end-date YYYY-12-31` for full modern Câmara coverage. The official files have all propositions from 2001 onward; earlier years have partial historical coverage according to Câmara's published dataset notes.
+3. For a narrow repair, run the same command with the affected date range. Upserts make repeat runs safe.
+4. Use `--max-propositions` only for development sampling, not for production repair.
+
+Operational source choice:
+
+- Yearly Câmara files are the broad discovery source for proposition catalog and voting ingestion.
+- REST detail endpoints may be used for targeted enrichment, but the ETL should not enumerate propositions or voting sessions by per-entity REST calls during full backfill.
 
 Participation rate:
 
@@ -749,6 +762,7 @@ Public endpoints:
 | `GET` | `/api/v1/voting-sessions/{id}` | Voting session detail with votes. |
 | `GET` | `/api/v1/legislators` | Paginated legislator listing. |
 | `GET` | `/api/v1/legislators/{id}` | Legislator profile with voting history. |
+| `GET` | `/api/v1/legislators/{id}/full-profile` | Lightweight annual deputy summary with quantitative metrics and expenses. |
 | `GET` | `/api/v1/themes` | Active curated theme listing. |
 | `GET` | `/api/v1/themes/{slug}` | Theme detail. |
 | `GET` | `/api/v1/analytics/propositions/{id}/uf` | Anonymous proposition preference analytics by UF. |
@@ -829,7 +843,7 @@ Authentication:
 
 Purpose:
 
-- Lists propositions that exist in the local database and were ingested because they have nominal voting sessions.
+- Lists official Câmara propositions in the local catalog, including propositions with no nominal voting sessions yet.
 
 Query parameters:
 
@@ -839,7 +853,7 @@ Query parameters:
 | `size` | integer | `20` | `1..100` | Page size. |
 | `type` | string | null | none beyond route type | Proposition acronym filter, uppercased internally. |
 | `year` | integer | null | `1900..2100` | Proposition year filter. |
-| `search` | string | null | minimum length `1` | Case-insensitive search in official `ementa`. |
+| `search` | string | null | minimum length `1` | Case-insensitive text search plus structured references such as `PEC 3/2021`, `pec3/2021`, or embedded references like `PEC 3/2021 inteiro teor`. |
 | `theme` | string | null | minimum length `1` | Curated theme slug filter. |
 | `sort` | string | `recent_vote` | `recent_vote` or `interactions` | Sort mode. |
 
@@ -861,7 +875,11 @@ Response item shape:
   "chamber_url": "https://www.camara.leg.br/...",
   "last_vote_at": "2019-02-01T12:00:00Z",
   "interaction_count": 3,
-  "themes": []
+  "themes": [],
+  "has_nominal_voting_sessions": true,
+  "nominal_voting_sessions_count": 1,
+  "latest_nominal_session": null,
+  "current_user_vote": null
 }
 ```
 
@@ -883,7 +901,7 @@ Authentication:
 
 Purpose:
 
-- Returns one proposition by official Câmara proposition ID, including associated voting sessions.
+- Returns one proposition by official Câmara proposition ID. `voting_sessions` can be empty for catalog-only propositions.
 
 Path parameters:
 
@@ -1007,8 +1025,9 @@ Query parameters:
 | `page` | integer | `1` | `>= 1` | Page number. |
 | `size` | integer | `20` | `1..100` | Page size. |
 | `uf` | string | null | length `2` | Current UF filter, uppercased internally. |
-| `party` | string | null | length `1..40` | Current party filter, uppercased internally. |
+| `party` | string | null | length `1..40` | Partial, accent-insensitive current party filter. |
 | `legislature_id` | integer | null | `>= 1` | Filters by observed legislator term. |
+| `name` | string | null | length `1..120` | Partial, accent-insensitive deputy name filter. |
 
 Response item shape:
 
@@ -1104,6 +1123,48 @@ Decision:
 
 - Voting history is paginated separately to prevent very large legislator profiles.
 - Vote-time party and UF are returned because current legislator metadata can differ from historical vote context.
+
+### `GET /api/v1/legislators/{legislator_id}/full-profile`
+
+Authentication:
+
+- Public.
+
+Purpose:
+
+- Returns a lightweight annual deputy summary for one selected year.
+- Combines locally stored Astraea data with a small subset of live Câmara deputy subresources.
+
+Path parameters:
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `legislator_id` | integer | Câmara deputy ID, not internal DB ID. |
+
+Query parameters:
+
+| Parameter | Type | Default | Validation | Meaning |
+| --- | --- | --- | --- | --- |
+| `year` | integer | latest available | `1900..2100` | Restricts the year-scoped summary metrics and expense totals. |
+
+Response shape:
+
+- `header`: official identity, mandate, contact, and office details.
+- `available_years`: selectable years derived from local term and voting records.
+- `selected_year`: effective year used for the response.
+- `activity`: authored propositions and nominal vote count only.
+- `parliamentary_expenses`: year summary of `cota parlamentar` expense records from the official deputy expenses endpoint.
+
+Status codes:
+
+- `200`: legislator found and the aggregated page payload was built.
+- `404`: legislator not found or requested year not available for that deputy.
+- `422`: invalid query parameters.
+
+Decision:
+
+- This endpoint is page-oriented and intentionally separate from `GET /api/v1/legislators/{id}` so existing consumers keep the smaller stable voting-history contract.
+- The payload is intentionally narrow to keep deputy pages responsive while preserving quantitative data that users can compare across years.
 
 ### `GET /api/v1/me`
 

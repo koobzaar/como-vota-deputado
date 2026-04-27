@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { loadRealDataContext } from "./support";
 
-test("deputy listing filters real data and deputy profile shows voting history", async ({ page }) => {
+test("deputy listing filters real data and deputy profile stays focused on quantitative data", async ({ page }) => {
   const data = await loadRealDataContext();
 
   await page.goto("/deputies");
@@ -34,9 +34,13 @@ test("deputy listing filters real data and deputy profile shows voting history",
 
   await page.goto(`/deputies/${data.deputy.id}`);
   await expect(page.getByRole("heading", { name: data.deputy.name })).toBeVisible();
-  await expect(page.getByTestId("terms")).toContainText(
-    `Legislature ${data.deputy.terms[0]?.legislature_id || data.deputy.legislature_id}`,
+  await expect(page.getByTestId("deputy-full-profile")).toContainText("Resumo anual");
+  await expect(page.getByTestId("deputy-year-select")).toHaveValue(
+    String(data.deputyFullProfile.selected_year),
   );
+  await expect(page.getByText("Cota parlamentar")).toBeVisible();
+  await expect(page.getByText("Comissões e cargos")).not.toBeVisible();
+  await expect(page.getByText("Histórico parlamentar")).not.toBeVisible();
   await expect(page.getByTestId("voting-history")).toContainText(
     data.deputy.votes[0]?.proposition_label || data.votingSession.proposition.ementa,
   );

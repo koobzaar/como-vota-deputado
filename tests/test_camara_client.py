@@ -42,3 +42,24 @@ async def test_iter_collection_follows_next_links() -> None:
     assert items == [{"id": 1}, {"id": 2}]
     assert len(calls) == 2
 
+
+@pytest.mark.asyncio
+async def test_iter_file_records_reads_yearly_dataset() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(200, json=[{"id": 100}, {"id": 200}])
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(
+        base_url="https://dadosabertos.camara.leg.br/api/v2",
+        transport=transport,
+    ) as http_client:
+        client = CamaraClient(http_client=http_client)
+        items = [item async for item in client.iter_proposition_file(2021)]
+
+    assert items == [{"id": 100}, {"id": 200}]
+    assert calls == [
+        "https://dadosabertos.camara.leg.br/arquivos/proposicoes/json/proposicoes-2021.json"
+    ]

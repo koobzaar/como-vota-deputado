@@ -30,6 +30,12 @@ class ConfidenceLevel(StrEnum):
     HIGH = "HIGH"
 
 
+class SectionState(StrEnum):
+    AVAILABLE = "AVAILABLE"
+    EMPTY = "EMPTY"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
 class VotingSessionSummary(BaseModel):
     id: str
     start_at: dt.datetime | None
@@ -208,6 +214,70 @@ class LegislatorDetail(LegislatorSummary):
     votes_total: int
     votes_page: int
     votes_size: int
+
+
+class CountMetricRead(BaseModel):
+    state: SectionState
+    count: int | None = None
+    detail: str | None = None
+
+
+class LegislatorOfficialLinkRead(BaseModel):
+    label: str
+    url: str
+
+
+class LegislatorProfileHeaderRead(BaseModel):
+    id: int
+    name: str
+    civil_name: str | None = None
+    photo_url: str | None = None
+    party: str | None = None
+    uf: str | None = None
+    legislature_id: int | None = None
+    legislature_period: str | None = None
+    mandate_label: str | None = None
+    status_label: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    address: str | None = None
+    birth_date: dt.date | None = None
+    birth_place: str | None = None
+    education: str | None = None
+    website: str | None = None
+    official_page_url: str
+    links: list[LegislatorOfficialLinkRead] = Field(default_factory=list)
+
+
+class LegislatorActivityRead(BaseModel):
+    authored_propositions: CountMetricRead
+    nominal_votes: CountMetricRead
+
+
+class MonthlyAmountRead(BaseModel):
+    month: int
+    amount: float
+
+
+class CategoryAmountRead(BaseModel):
+    category: str
+    amount: float
+
+
+class LegislatorExpenseSummaryRead(BaseModel):
+    state: SectionState
+    total_spent: float = 0.0
+    records_count: int = 0
+    monthly_totals: list[MonthlyAmountRead] = Field(default_factory=list)
+    top_categories: list[CategoryAmountRead] = Field(default_factory=list)
+
+
+class LegislatorFullProfile(BaseModel):
+    header: LegislatorProfileHeaderRead
+    available_years: list[int]
+    selected_year: int
+    activity: LegislatorActivityRead
+    parliamentary_expenses: LegislatorExpenseSummaryRead
 
 
 class VoteRead(BaseModel):

@@ -25,6 +25,10 @@ class Settings(BaseSettings):
         default="https://dadosabertos.camara.leg.br/api/v2",
         alias="CAMARA_BASE_URL",
     )
+    camara_files_base_url: str = Field(
+        default="https://dadosabertos.camara.leg.br/arquivos",
+        alias="CAMARA_FILES_BASE_URL",
+    )
     camara_timeout_seconds: float = Field(default=30.0, alias="CAMARA_TIMEOUT_SECONDS")
     camara_max_retries: int = Field(default=3, alias="CAMARA_MAX_RETRIES")
 

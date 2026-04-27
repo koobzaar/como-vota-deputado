@@ -30,6 +30,26 @@ export function formatPercent(value: number): string {
   }).format(value);
 }
 
+export function formatCurrency(value: number): string {
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+export function formatInteger(value: number): string {
+  return new Intl.NumberFormat("pt-BR").format(value);
+}
+
+export function monthLabel(month: number): string {
+  const reference = new Date(Date.UTC(2026, Math.max(0, month - 1), 1));
+  return new Intl.DateTimeFormat("pt-BR", { month: "short" })
+    .format(reference)
+    .replace(".", "")
+    .toUpperCase();
+}
+
 export function formatScore(value: number): string {
   return new Intl.NumberFormat("pt-BR", {
     style: "percent",

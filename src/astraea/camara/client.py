@@ -21,12 +21,14 @@ class CamaraClient:
     def __init__(
         self,
         base_url: str = "https://dadosabertos.camara.leg.br/api/v2",
+        files_base_url: str = "https://dadosabertos.camara.leg.br/arquivos",
         timeout_seconds: float = 30.0,
         max_retries: int = 3,
         http_client: httpx.AsyncClient | None = None,
         max_concurrent_requests: int = 15,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        self.files_base_url = files_base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
         self.max_retries = max_retries
         self._owns_client = http_client is None
@@ -48,27 +50,34 @@ class CamaraClient:
         if self._owns_client:
             await self._client.aclose()
 
-    async def get_json(
+    async def _request_json(
         self,
         path_or_url: str,
         params: Mapping[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> Any:
         last_error: Exception | None = None
         for attempt in range(self.max_retries + 1):
             try:
                 async with self._semaphore:
                     response = await self._client.get(path_or_url, params=params)
                 response.raise_for_status()
-                payload = response.json()
-                if not isinstance(payload, dict):
-                    raise CamaraAPIError("Camara API returned a non-object JSON payload")
-                return payload
+                return response.json()
             except (httpx.HTTPError, ValueError, CamaraAPIError) as exc:
                 last_error = exc
                 if attempt >= self.max_retries:
                     break
                 await asyncio.sleep(0.25 * (2**attempt))
         raise CamaraAPIError(f"Camara API request failed: {last_error}") from last_error
+
+    async def get_json(
+        self,
+        path_or_url: str,
+        params: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        payload = await self._request_json(path_or_url, params=params)
+        if not isinstance(payload, dict):
+            raise CamaraAPIError("Camara API returned a non-object JSON payload")
+        return payload
 
     async def iter_collection(
         self,
@@ -106,6 +115,40 @@ class CamaraClient:
     def iter_propositions(self, params: Mapping[str, Any]) -> AsyncIterator[dict[str, Any]]:
         return self.iter_collection("/proposicoes", params=params)
 
+    async def get_file_json(self, dataset: str, year: int | None = None) -> Any:
+        filename = f"{dataset}-{year}.json" if year is not None else f"{dataset}.json"
+        return await self._request_json(f"{self.files_base_url}/{dataset}/json/{filename}")
+
+    async def iter_file_records(
+        self,
+        dataset: str,
+        year: int | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        payload = await self.get_file_json(dataset, year)
+        if isinstance(payload, list):
+            records = payload
+        elif isinstance(payload, dict):
+            records = payload.get("dados") or payload.get("data") or payload.get(dataset) or []
+        else:
+            records = []
+        if not isinstance(records, list):
+            raise CamaraAPIError(f"Camara file {dataset} has non-list records")
+        for item in records:
+            if isinstance(item, dict):
+                yield item
+
+    def iter_proposition_file(self, year: int) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_file_records("proposicoes", year)
+
+    def iter_voting_file(self, year: int) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_file_records("votacoes", year)
+
+    def iter_voting_propositions_file(self, year: int) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_file_records("votacoesProposicoes", year)
+
+    def iter_voting_votes_file(self, year: int) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_file_records("votacoesVotos", year)
+
     def iter_votacoes(self, params: Mapping[str, Any]) -> AsyncIterator[dict[str, Any]]:
         return self.iter_collection("/votacoes", params=params)
 
@@ -130,3 +173,42 @@ class CamaraClient:
     def iter_deputy_orgaos(self, deputy_id: int) -> AsyncIterator[dict[str, Any]]:
         return self.iter_collection(f"/deputados/{deputy_id}/orgaos")
 
+    def iter_deputy_discourses(
+        self,
+        deputy_id: int,
+        params: Mapping[str, Any] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_collection(f"/deputados/{deputy_id}/discursos", params=params)
+
+    def iter_deputy_events(
+        self,
+        deputy_id: int,
+        params: Mapping[str, Any] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_collection(f"/deputados/{deputy_id}/eventos", params=params)
+
+    def iter_deputy_history(self, deputy_id: int) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_collection(f"/deputados/{deputy_id}/historico")
+
+    def iter_deputy_frentes(self, deputy_id: int) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_collection(f"/deputados/{deputy_id}/frentes")
+
+    def iter_deputy_occupations(self, deputy_id: int) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_collection(f"/deputados/{deputy_id}/ocupacoes")
+
+    def iter_deputy_professions(self, deputy_id: int) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_collection(f"/deputados/{deputy_id}/profissoes")
+
+    def iter_deputy_expenses(
+        self,
+        deputy_id: int,
+        params: Mapping[str, Any] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_collection(f"/deputados/{deputy_id}/despesas", params=params)
+
+    def iter_legislature_leaders(
+        self,
+        legislature_id: int,
+        params: Mapping[str, Any] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_collection(f"/legislaturas/{legislature_id}/lideres", params=params)

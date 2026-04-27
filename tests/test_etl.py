@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import datetime as dt
 import asyncio
+import datetime as dt
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -41,6 +41,58 @@ class FakeCamaraClient:
                 ]
             }
         return {"dados": []}
+
+    def iter_propositions(self, _params: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "id": 100,
+                    "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/100",
+                    "siglaTipo": "PL",
+                    "codTipo": 139,
+                    "numero": 10,
+                    "ano": 2019,
+                    "ementa": "Ementa oficial",
+                }
+            ]
+        )
+
+    def iter_proposition_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_propositions({})
+
+    def iter_voting_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_votacoes({})
+
+    def iter_voting_propositions_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "idVotacao": "123-abc",
+                    "idProposicao": 100,
+                    "uriProposicao": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/100",
+                    "siglaTipo": "PL",
+                    "codTipo": 139,
+                    "numero": 10,
+                    "ano": 2019,
+                    "ementa": "Ementa oficial",
+                }
+            ]
+        )
+
+    def iter_voting_votes_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "idVotacao": "123-abc",
+                    "tipoVoto": "Sim",
+                    "idDeputado": 1,
+                    "nomeDeputado": "Deputada A",
+                    "siglaPartido": "AAA",
+                    "siglaUf": "SP",
+                    "idLegislatura": 56,
+                }
+            ]
+        )
 
     def iter_votacoes(self, _params: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         return _aiter(
@@ -152,7 +204,12 @@ async def _aiter(items: list[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
 async def test_etl_is_idempotent_and_computes_absence(
     sessionmaker: async_sessionmaker,
 ) -> None:
-    etl = CamaraETL(sessionmaker=sessionmaker, client=FakeCamaraClient())  # type: ignore[arg-type]
+    progress_messages: list[str] = []
+    etl = CamaraETL(
+        sessionmaker=sessionmaker,
+        client=FakeCamaraClient(),  # type: ignore[arg-type]
+        progress=progress_messages.append,
+    )
     for _ in range(2):
         result = await etl.run(
             start_date=dt.date(2019, 1, 1),
@@ -171,11 +228,25 @@ async def test_etl_is_idempotent_and_computes_absence(
     assert len(votes) == 2
     assert sorted(vote.value for vote in votes) == [VoteValue.AUSENCIA, VoteValue.SIM]
     assert voting_session.participation_rate == 0.5
-    assert propositions[0].raw_payload["autores"][0]["nome"] == "Deputada A"
-    assert propositions[0].raw_payload["tramitacoes"][0]["siglaOrgao"] == "PLEN"
+    assert propositions[0].raw_payload["ementa"] == "Ementa oficial"
+    assert any(message.startswith("Catalog 2019:") for message in progress_messages)
+    assert any(message.startswith("Voting 2019:") for message in progress_messages)
+    assert any(message.startswith("Votes 2019:") for message in progress_messages)
 
 
 class FakeCamaraClientNumericResult(FakeCamaraClient):
+    def iter_voting_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "id": "123-abc",
+                    "dataHoraInicio": "2019-02-01T12:00:00Z",
+                    "descricao": "Votacao nominal",
+                    "aprovacao": 1,
+                }
+            ]
+        )
+
     async def get_voting_session(self, _voting_id: str) -> dict[str, Any]:
         return {
             "id": "123-abc",
@@ -208,6 +279,74 @@ async def test_etl_normalizes_numeric_voting_result_to_string(
 
     assert session_row.result == "1"
 
+
+class FakeCamaraClientWithPropositionOnly(FakeCamaraClient):
+    def iter_propositions(self, _params: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "id": 100,
+                    "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/100",
+                    "siglaTipo": "PL",
+                    "codTipo": 139,
+                    "numero": 10,
+                    "ano": 2019,
+                    "ementa": "Ementa oficial",
+                },
+                {
+                    "id": 300,
+                    "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/300",
+                    "siglaTipo": "PEC",
+                    "codTipo": 136,
+                    "numero": 3,
+                    "ano": 2021,
+                    "ementa": "Proposta sem votacao nominal",
+                },
+            ]
+        )
+
+    async def get_proposition(self, proposition_id: int) -> dict[str, Any]:
+        if proposition_id == 300:
+            return {
+                "id": 300,
+                "uri": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/300",
+                "siglaTipo": "PEC",
+                "codTipo": 136,
+                "numero": 3,
+                "ano": 2021,
+                "ementa": "Proposta sem votacao nominal",
+            }
+        return await super().get_proposition(proposition_id)
+
+    def iter_proposition_votings(self, proposition_id: int) -> AsyncIterator[dict[str, Any]]:
+        if proposition_id == 300:
+            return _aiter([])
+        return super().iter_proposition_votings(proposition_id)
+
+
+@pytest.mark.asyncio
+async def test_etl_catalog_sync_ingests_proposition_without_voting_sessions(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    etl = CamaraETL(sessionmaker=sessionmaker, client=FakeCamaraClientWithPropositionOnly())  # type: ignore[arg-type]
+    for _ in range(2):
+        result = await etl.run(
+            start_date=dt.date(2019, 1, 1),
+            end_date=dt.date(2021, 12, 31),
+        )
+        assert result.errors == []
+
+    async with sessionmaker() as session:
+        propositions = (
+            await session.execute(select(Proposition).order_by(Proposition.camara_id))
+        ).scalars().all()
+        sessions = (await session.execute(select(func.count(VotingSession.id)))).scalar_one()
+
+    assert [row.camara_id for row in propositions] == [100, 300]
+    assert propositions[1].type_acronym == "PEC"
+    assert propositions[1].last_vote_at is None
+    assert sessions == 1
+
 class DelayedFakeCamaraClient(FakeCamaraClient):
     def __init__(self):
         self.deputies_calls = 0
@@ -230,6 +369,54 @@ class DelayedFakeCamaraClient(FakeCamaraClient):
                     "uri": f"https://dadosabertos.camara.leg.br/api/v2/votacoes/123-{i}",
                     "dataHoraInicio": "2019-02-01T12:00:00Z",
                     "descricao": "Votacao nominal",
+                }
+        return _delayed_iter()
+
+    def iter_propositions(self, _params: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        async def _delayed_iter():
+            for i in range(10):
+                prop_id = 100 + i
+                await asyncio.sleep(0.01)
+                yield {
+                    "id": prop_id,
+                    "uri": f"https://dadosabertos.camara.leg.br/api/v2/proposicoes/{prop_id}",
+                    "siglaTipo": "PL",
+                    "codTipo": 139,
+                    "numero": 10 + i,
+                    "ano": 2019,
+                    "ementa": "Ementa oficial",
+                }
+        return _delayed_iter()
+
+    def iter_voting_propositions_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        async def _delayed_iter():
+            for i in range(10):
+                prop_id = 100 + i
+                await asyncio.sleep(0.01)
+                yield {
+                    "idVotacao": f"123-{i}",
+                    "idProposicao": prop_id,
+                    "uriProposicao": f"https://dadosabertos.camara.leg.br/api/v2/proposicoes/{prop_id}",
+                    "siglaTipo": "PL",
+                    "codTipo": 139,
+                    "numero": 10 + i,
+                    "ano": 2019,
+                    "ementa": "Ementa oficial",
+                }
+        return _delayed_iter()
+
+    def iter_voting_votes_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        async def _delayed_iter():
+            for i in range(10):
+                await asyncio.sleep(0.01)
+                yield {
+                    "idVotacao": f"123-{i}",
+                    "tipoVoto": "Sim",
+                    "idDeputado": 1,
+                    "nomeDeputado": "Deputada A",
+                    "siglaPartido": "AAA",
+                    "siglaUf": "SP",
+                    "idLegislatura": 56,
                 }
         return _delayed_iter()
 
@@ -276,7 +463,7 @@ async def test_etl_concurrency_performance(sessionmaker: async_sessionmaker) -> 
     
     duration = end_time - start_time
     # If it was sequential:
-    # 10 propositions * (0.01 + 0.01(tramitacoes) + 0.01(autores) + 0.01(get_prop) + 1 voting * (0.01(get_voting)))
+    # Sequential per-item network waits would add up quickly across all ten propositions.
     # Roughly > 0.5s strictly sequential, but parallel should be ~0.05-0.1s
     # The enrichment step (_sync_current_deputies) adds concurrent deputy detail
     # fetches that are also parallelized. Allow up to 1.5s due to SQLite contention.
@@ -306,9 +493,9 @@ async def test_etl_deputies_lock(sessionmaker: async_sessionmaker) -> None:
 
 
 class ErrorFakeCamaraClient(FakeCamaraClient):
-    def iter_proposition_votings(self, _proposition_id: int) -> AsyncIterator[dict[str, Any]]:
+    def iter_voting_propositions_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
         async def _error_iter():
-            raise RuntimeError("Synthetic API Error for votings")
+            raise RuntimeError("Synthetic API Error for voting propositions")
             yield {}
         return _error_iter()
 
@@ -322,4 +509,3 @@ async def test_etl_concurrent_errors(sessionmaker: async_sessionmaker) -> None:
     # ETL should not crash, it should record an error for the proposition
     assert len(result.errors) == 1
     assert "Synthetic API Error" in result.errors[0]["error"]
-

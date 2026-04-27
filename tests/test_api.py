@@ -33,6 +33,13 @@ async def seeded(sessionmaker: async_sessionmaker) -> None:
             current_uf="RJ",
             current_legislature_id=56,
         )
+        legislator_c = Legislator(
+            camara_id=3,
+            name="Deputada Áurea",
+            current_party="MISSÃO",
+            current_uf="MG",
+            current_legislature_id=56,
+        )
         proposition = Proposition(
             camara_id=100,
             type_acronym="PL",
@@ -72,7 +79,7 @@ async def seeded(sessionmaker: async_sessionmaker) -> None:
                 "textoInteiroTeorStatus": "AVAILABLE",
             },
         )
-        session.add_all([legislator_a, legislator_b, proposition])
+        session.add_all([legislator_a, legislator_b, legislator_c, proposition])
         await session.flush()
         session.add(
             LegislatorTerm(
@@ -172,6 +179,16 @@ async def test_legislator_filters_and_profile(api_client: AsyncClient, seeded: N
     assert response.status_code == 200
     assert response.json()["items"][0]["id"] == 1
 
+    for party_query in ["M", "MI", "MISS", "MISSAO", "missão"]:
+        response = await api_client.get("/api/v1/legislators", params={"party": party_query})
+        assert response.status_code == 200
+        assert [item["id"] for item in response.json()["items"]] == [3]
+
+    for name_query in ["Aurea", "áurea"]:
+        response = await api_client.get("/api/v1/legislators", params={"name": name_query})
+        assert response.status_code == 200
+        assert [item["id"] for item in response.json()["items"]] == [3]
+
     profile = await api_client.get("/api/v1/legislators/1")
     assert profile.status_code == 200
     body = profile.json()
@@ -243,6 +260,15 @@ async def test_proposition_smart_search(
     items = resp.json()["items"]
     assert items[0]["id"] == 200
 
+    # 2b. Embedded reference still resolves against the catalog record.
+    resp = await api_client.get(
+        "/api/v1/propositions", params={"search": "PEC 3/2021 inteiro teor"}
+    )
+    assert resp.status_code == 200
+    items = resp.json()["items"]
+    assert items[0]["id"] == 200
+    assert items[0]["has_nominal_voting_sessions"] is False
+
     # 3. Space-separated variant: "PEC 3 2021"
     resp = await api_client.get(
         "/api/v1/propositions", params={"search": "PEC 3 2021"}
@@ -292,3 +318,10 @@ async def test_proposition_smart_search(
     items = resp.json()["items"]
     ids = [item["id"] for item in items]
     assert ids.index(200) < ids.index(202)  # exact before same-type-year
+
+    detail = await api_client.get("/api/v1/propositions/200")
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["id"] == 200
+    assert body["has_nominal_voting_sessions"] is False
+    assert body["voting_sessions"] == []

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from astraea.camara.client import CamaraClient
@@ -36,6 +38,7 @@ from astraea.db.models import (
     VoteValue,
     VotingSession,
 )
+from astraea.text import normalize_key
 
 ModelT = TypeVar("ModelT")
 
@@ -53,11 +56,19 @@ class CamaraETL:
         self,
         sessionmaker: async_sessionmaker[AsyncSession],
         client: CamaraClient,
+        progress: Callable[[str], None] | None = None,
+        batch_size: int = 5000,
     ) -> None:
         self.sessionmaker = sessionmaker
         self.client = client
+        self.progress = progress
+        self.batch_size = batch_size
         self._deputies_by_legislature: dict[int, list[dict[str, Any]]] = {}
         self._deputies_lock = asyncio.Lock()
+
+    def _progress(self, message: str) -> None:
+        if self.progress is not None:
+            self.progress(message)
 
     async def run(
         self,
@@ -73,71 +84,28 @@ class CamaraETL:
 
         result = ETLResult()
         try:
+            self._progress(f"ETL started for {start_date.isoformat()}..{end_date.isoformat()}")
+            self._progress("Deputies: syncing current active roster")
             await self._sync_current_deputies()
-            sem = asyncio.Semaphore(10)
-
-            seen_propositions: set[int] = set()
-
-            async def process_with_semaphore(voting_summary: dict[str, Any]) -> None:
-                async with sem:
-                    try:
-                        voting_id = str(voting_summary["id"])
-                        voting_payload = await self.client.get_voting_session(voting_id)
-                        afetadas = voting_payload.get("proposicoesAfetadas", [])
-                        for prop in afetadas:
-                            prop_id = prop.get("id")
-                            if prop_id and prop_id not in seen_propositions:
-                                seen_propositions.add(prop_id)
-                                await self._process_proposition(
-                                    prop,
-                                    start_date,
-                                    end_date,
-                                    result,
-                                )
-                    except Exception as exc:  # noqa: BLE001
-                        result.errors.append(
-                            {
-                                "entity": "discovery",
-                                "id": voting_summary.get("id"),
-                                "error": str(exc),
-                            }
-                        )
-
-            # The Camara API limits /votacoes date ranges to 90 days.
-            ranges = []
-            current_start = start_date
-            while current_start <= end_date:
-                current_end = min(current_start + dt.timedelta(days=89), end_date)
-                ranges.append((current_start, current_end))
-                current_start = current_end + dt.timedelta(days=1)
-
-            # Process newest ranges first
-            for chunk_start, chunk_end in reversed(ranges):
-                params = {
-                    "dataInicio": chunk_start.isoformat(),
-                    "dataFim": chunk_end.isoformat(),
-                    "ordem": "DESC",
-                    "ordenarPor": "dataHoraRegistro"
-                }
-                tasks = []
-                async for voting_summary in self.client.iter_votacoes(params):
-                    if max_propositions is not None and result.propositions_count >= max_propositions:
-                        break
-                    
-                    tasks.append(asyncio.create_task(process_with_semaphore(voting_summary)))
-                    
-                    if len(tasks) >= 50:
-                        await asyncio.gather(*tasks)
-                        tasks = []
-                        if max_propositions is not None and result.propositions_count >= max_propositions:
-                            break
-
-                if tasks:
-                    await asyncio.gather(*tasks)
-
-                if max_propositions is not None and result.propositions_count >= max_propositions:
-                    break
-
+            self._progress("Deputies: current active roster synced")
+            await self._sync_proposition_catalog(
+                start_date=start_date,
+                end_date=end_date,
+                max_propositions=max_propositions,
+                result=result,
+            )
+            await self._sync_voting_enrichment(
+                start_date=start_date,
+                end_date=end_date,
+                max_propositions=max_propositions,
+                result=result,
+            )
+            self._progress(
+                "ETL finished: "
+                f"propositions={result.propositions_count}, "
+                f"voting_sessions={result.voting_sessions_count}, "
+                f"votes={result.votes_count}, errors={len(result.errors)}"
+            )
             async with self.sessionmaker() as session:
                 db_run = await session.get(ETLRun, run.id)
                 if db_run is not None:
@@ -160,61 +128,669 @@ class CamaraETL:
                 await session.commit()
             raise
 
-    async def _process_proposition(
+    async def _sync_proposition_catalog(
         self,
-        proposition_summary: dict[str, Any],
         start_date: dt.date,
         end_date: dt.date,
+        max_propositions: int | None,
         result: ETLResult,
     ) -> None:
-        proposition_id = int(proposition_summary["id"])
-        votings = [item async for item in self.client.iter_proposition_votings(proposition_id)]
-        if not votings:
-            return
+        processed = 0
 
-        try:
-            proposition_payload = await self.client.get_proposition(proposition_id)
-        except Exception:  # noqa: BLE001
-            proposition_payload = proposition_summary
-        else:
-            autores_task = self._best_effort_collection(f"/proposicoes/{proposition_id}/autores")
-            tramitacoes_task = self._best_effort_collection(f"/proposicoes/{proposition_id}/tramitacoes")
-            autores, tramitacoes = await asyncio.gather(autores_task, tramitacoes_task)
-            
-            proposition_payload = {
-                **proposition_payload,
-                "autores": autores,
-                "tramitacoes": tramitacoes,
-            }
+        for year in range(start_date.year, end_date.year + 1):
+            started_at = time.perf_counter()
+            chunk_start = max(start_date, dt.date(year, 1, 1))
+            chunk_end = min(end_date, dt.date(year, 12, 31))
+            batch: list[dict[str, Any]] = []
+            year_processed = 0
+            year_seen = 0
+            last_reported = 0
+            self._progress(f"Catalog {year}: reading proposicoes-{year}.json")
+            async for proposition_summary in self.client.iter_proposition_file(year):
+                if not _proposition_in_date_range(proposition_summary, chunk_start, chunk_end):
+                    continue
+                year_seen += 1
+                if max_propositions is not None and processed >= max_propositions:
+                    break
+                try:
+                    batch.append(_proposition_payload_from_file(proposition_summary))
+                except Exception as exc:  # noqa: BLE001
+                    result.errors.append(
+                        {
+                            "entity": "proposition_catalog",
+                            "id": proposition_summary.get("id"),
+                            "error": str(exc),
+                        }
+                    )
+                    continue
 
+                if len(batch) >= self.batch_size:
+                    await self._upsert_proposition_batch(batch)
+                    result.propositions_count += len(batch)
+                    processed += len(batch)
+                    year_processed += len(batch)
+                    batch = []
+                    if year_processed - last_reported >= self.batch_size:
+                        last_reported = year_processed
+                        elapsed = max(time.perf_counter() - started_at, 0.001)
+                        self._progress(
+                            f"Catalog {year}: upserted {year_processed}/{year_seen} "
+                            f"matching propositions ({year_processed / elapsed:.0f}/s)"
+                        )
+                    if max_propositions is not None and processed >= max_propositions:
+                        break
+            if batch:
+                await self._upsert_proposition_batch(batch)
+                result.propositions_count += len(batch)
+                processed += len(batch)
+                year_processed += len(batch)
+            elapsed = max(time.perf_counter() - started_at, 0.001)
+            self._progress(
+                f"Catalog {year}: complete, upserted {year_processed}/{year_seen} "
+                f"matching propositions in {elapsed:.1f}s ({year_processed / elapsed:.0f}/s)"
+            )
+            if max_propositions is not None and processed >= max_propositions:
+                break
+
+    async def _sync_voting_enrichment(
+        self,
+        start_date: dt.date,
+        end_date: dt.date,
+        max_propositions: int | None,
+        result: ETLResult,
+    ) -> None:
+        processed_pairs = 0
+
+        for year in range(start_date.year, end_date.year + 1):
+            chunk_start = max(start_date, dt.date(year, 1, 1))
+            chunk_end = min(end_date, dt.date(year, 12, 31))
+            self._progress(f"Voting {year}: reading votacoes-{year}.json")
+            voting_rows = {}
+            voting_file_rows = 0
+            async for item in self.client.iter_voting_file(year):
+                voting_file_rows += 1
+                voting_id = _voting_id(item)
+                if (
+                    voting_id is not None
+                    and _voting_in_date_range(item, chunk_start, chunk_end)
+                ):
+                    voting_rows[voting_id] = item
+            self._progress(
+                f"Voting {year}: loaded {len(voting_rows)}/{voting_file_rows} "
+                "votings in range"
+            )
+
+            self._progress(f"Votes {year}: reading votacoesVotos-{year}.json")
+            votes_by_voting_id: dict[str, list[dict[str, Any]]] = {}
+            vote_file_rows = 0
+            vote_rows_in_range = 0
+            async for raw_vote in self.client.iter_voting_votes_file(year):
+                vote_file_rows += 1
+                voting_id = _voting_id(raw_vote)
+                if voting_id is None or voting_id not in voting_rows:
+                    continue
+                vote_rows_in_range += 1
+                votes_by_voting_id.setdefault(voting_id, []).append(raw_vote)
+                if vote_file_rows % 100_000 == 0:
+                    self._progress(
+                        f"Votes {year}: scanned {vote_file_rows} rows, "
+                        f"kept {vote_rows_in_range}"
+                    )
+            self._progress(
+                f"Votes {year}: loaded {vote_rows_in_range}/{vote_file_rows} rows "
+                "for votings in range"
+            )
+
+            self._progress(f"Voting mappings {year}: reading votacoesProposicoes-{year}.json")
+            try:
+                mappings = [
+                    item async for item in self.client.iter_voting_propositions_file(year)
+                ]
+            except Exception as exc:  # noqa: BLE001
+                result.errors.append(
+                    {
+                        "entity": "voting_enrichment",
+                        "id": year,
+                        "error": str(exc),
+                    }
+                )
+                continue
+
+            if await self._uses_postgresql():
+                year_pairs = await self._process_voting_year_bulk(
+                    year=year,
+                    voting_rows=voting_rows,
+                    votes_by_voting_id=votes_by_voting_id,
+                    mappings=mappings,
+                    max_pairs=(
+                        None
+                        if max_propositions is None
+                        else max(max_propositions - processed_pairs, 0)
+                    ),
+                    result=result,
+                )
+                processed_pairs += year_pairs
+                if max_propositions is not None and processed_pairs >= max_propositions:
+                    break
+                continue
+
+            year_pairs = 0
+            for mapping in mappings:
+                try:
+                    voting_id = _voting_id(mapping)
+                    proposition_id = _proposition_id(mapping)
+                    if voting_id is None or proposition_id is None or voting_id not in voting_rows:
+                        continue
+                    voting_payload = voting_rows[voting_id]
+                    proposition_db_id = await self._ensure_proposition(mapping)
+                    await self._process_voting_payload(
+                        proposition_db_id=proposition_db_id,
+                        voting_id=voting_id,
+                        voting_summary=voting_payload,
+                        voting_payload=voting_payload,
+                        raw_votes=votes_by_voting_id.get(voting_id, []),
+                        result=result,
+                    )
+                    processed_pairs += 1
+                    year_pairs += 1
+                    if year_pairs % 1000 == 0:
+                        self._progress(
+                            f"Voting mappings {year}: processed {year_pairs}/"
+                            f"{len(mappings)} proposition-voting links"
+                        )
+                    if max_propositions is not None and processed_pairs >= max_propositions:
+                        break
+                except Exception as exc:  # noqa: BLE001
+                    result.errors.append(
+                        {
+                            "entity": "voting_enrichment",
+                            "id": mapping.get("idVotacao") or mapping.get("id"),
+                            "error": str(exc),
+                        }
+                    )
+            self._progress(
+                f"Voting mappings {year}: complete, processed {year_pairs}/"
+                f"{len(mappings)} proposition-voting links"
+            )
+            if max_propositions is not None and processed_pairs >= max_propositions:
+                break
+
+    async def _process_voting_year_bulk(
+        self,
+        *,
+        year: int,
+        voting_rows: dict[str, dict[str, Any]],
+        votes_by_voting_id: dict[str, list[dict[str, Any]]],
+        mappings: list[dict[str, Any]],
+        max_pairs: int | None,
+        result: ETLResult,
+    ) -> int:
+        if max_pairs is not None and max_pairs <= 0:
+            return 0
+
+        started_at = time.perf_counter()
+        selected: list[tuple[str, int, dict[str, Any], dict[str, Any]]] = []
+        seen_votings: set[str] = set()
+        missing_propositions: dict[int, dict[str, Any]] = {}
+
+        for mapping in mappings:
+            voting_id = _voting_id(mapping)
+            proposition_id = _proposition_id(mapping)
+            if voting_id is None or proposition_id is None or voting_id not in voting_rows:
+                continue
+            if voting_id in seen_votings:
+                continue
+            raw_votes = votes_by_voting_id.get(voting_id, [])
+            if not raw_votes:
+                continue
+            seen_votings.add(voting_id)
+            selected.append((voting_id, proposition_id, voting_rows[voting_id], mapping))
+            missing_propositions[proposition_id] = mapping
+            if max_pairs is not None and len(selected) >= max_pairs:
+                break
+
+        if not selected:
+            self._progress(f"Voting mappings {year}: complete, processed 0/{len(mappings)} votings")
+            return 0
+
+        proposition_ids = {proposition_id for _, proposition_id, _, _ in selected}
+        async with self.sessionmaker() as session:
+            proposition_map = await self._proposition_id_map(session, proposition_ids)
+            missing_payloads = [
+                _proposition_payload_from_file(missing_propositions[camara_id])
+                for camara_id in proposition_ids
+                if camara_id not in proposition_map
+            ]
+            await self._upsert_proposition_rows(session, missing_payloads)
+            if missing_payloads:
+                proposition_map = await self._proposition_id_map(session, proposition_ids)
+
+            session_infos: list[dict[str, Any]] = []
+            legislator_payloads: dict[int, dict[str, Any]] = {}
+            term_specs: set[tuple[int, int, str | None, str | None]] = set()
+
+            for voting_id, proposition_id, voting_payload, _mapping in selected:
+                proposition_db_id = proposition_map.get(proposition_id)
+                if proposition_db_id is None:
+                    continue
+                session_info = await self._build_voting_session_info(
+                    proposition_db_id=proposition_db_id,
+                    voting_id=voting_id,
+                    voting_payload=voting_payload,
+                    raw_votes=votes_by_voting_id.get(voting_id, []),
+                    result=result,
+                )
+                if session_info is None:
+                    continue
+                session_infos.append(session_info)
+                for payload in session_info["legislator_payloads"]:
+                    camara_id = deputy_camara_id(payload)
+                    if camara_id is None:
+                        continue
+                    legislator_payloads[camara_id] = payload
+                    legislature_id = (
+                        deputy_legislature_id(payload) or session_info["legislature_id"]
+                    )
+                    if legislature_id is not None:
+                        term_specs.add(
+                            (
+                                camara_id,
+                                int(legislature_id),
+                                deputy_party(payload),
+                                deputy_uf(payload),
+                            )
+                        )
+
+            await self._upsert_legislator_rows(
+                session,
+                [_legislator_row_from_payload(payload) for payload in legislator_payloads.values()],
+            )
+            legislator_map = await self._legislator_id_map(session, legislator_payloads.keys())
+
+            await self._upsert_legislator_term_rows(
+                session,
+                [
+                    {
+                        "legislator_id": legislator_map[camara_id],
+                        "legislature_id": legislature_id,
+                        "party": party,
+                        "uf": uf,
+                    }
+                    for camara_id, legislature_id, party, uf in term_specs
+                    if camara_id in legislator_map
+                ],
+            )
+
+            await self._upsert_voting_session_rows(
+                session,
+                [_voting_session_row_from_info(info) for info in session_infos],
+            )
+            voting_session_map = await self._voting_session_id_map(
+                session,
+                [info["voting_id"] for info in session_infos],
+            )
+
+            vote_rows: list[dict[str, Any]] = []
+            prop_last_vote_at: dict[int, dt.datetime] = {}
+            for info in session_infos:
+                voting_session_id = voting_session_map.get(info["voting_id"])
+                if voting_session_id is None:
+                    continue
+                if info["start_at"] is not None:
+                    current = prop_last_vote_at.get(info["proposition_id"])
+                    if current is None or info["start_at"] > current:
+                        prop_last_vote_at[info["proposition_id"]] = info["start_at"]
+                for vote_spec in info["vote_specs"]:
+                    legislator_id = legislator_map.get(vote_spec["legislator_camara_id"])
+                    if legislator_id is None:
+                        continue
+                    vote_rows.append(
+                        {
+                            "voting_session_id": voting_session_id,
+                            "legislator_id": legislator_id,
+                            "value": vote_spec["value"].value,
+                            "party": vote_spec["party"],
+                            "uf": vote_spec["uf"],
+                            "legislature_id": vote_spec["legislature_id"],
+                            "legislator_name": vote_spec["legislator_name"],
+                            "raw_payload": vote_spec["raw_payload"],
+                        }
+                    )
+
+            await self._upsert_vote_rows(session, vote_rows)
+            for proposition_id, last_vote_at in prop_last_vote_at.items():
+                await session.execute(
+                    update(Proposition)
+                    .where(
+                        Proposition.id == proposition_id,
+                        (Proposition.last_vote_at.is_(None))
+                        | (Proposition.last_vote_at < last_vote_at),
+                    )
+                    .values(last_vote_at=last_vote_at)
+                )
+            await session.commit()
+
+        result.voting_sessions_count += len(session_infos)
+        result.votes_count += len(vote_rows)
+        elapsed = max(time.perf_counter() - started_at, 0.001)
+        self._progress(
+            f"Voting mappings {year}: complete, processed {len(session_infos)}/"
+            f"{len(mappings)} votings, upserted {len(vote_rows)} votes "
+            f"in {elapsed:.1f}s ({len(vote_rows) / elapsed:.0f} votes/s)"
+        )
+        return len(session_infos)
+
+    async def _build_voting_session_info(
+        self,
+        *,
+        proposition_db_id: int,
+        voting_id: str,
+        voting_payload: dict[str, Any],
+        raw_votes: list[dict[str, Any]],
+        result: ETLResult,
+    ) -> dict[str, Any] | None:
+        start_at = comparable_datetime(pick_voting_start(voting_payload))
+        legislature_id = voting_payload.get("idLegislatura") or infer_legislature_id(start_at)
+        if legislature_id is not None:
+            legislature_id = int(legislature_id)
+
+        active_deputies = await self._active_deputies(legislature_id)
+        active_by_id = {
+            deputy_camara_id(item): item
+            for item in active_deputies
+            if deputy_camara_id(item) is not None
+        }
+
+        actual_ids: set[int] = set()
+        actual_non_absent = 0
+        vote_specs: list[dict[str, Any]] = []
+        legislator_payloads: list[dict[str, Any]] = []
+        for raw_vote in raw_votes:
+            try:
+                vote_value = normalize_vote_value(
+                    raw_vote.get("tipoVoto") or raw_vote.get("voto") or raw_vote.get("siglaVoto")
+                )
+                legislator_camara_id = deputy_camara_id(raw_vote)
+            except Exception as exc:  # noqa: BLE001
+                result.errors.append(
+                    {
+                        "entity": "vote",
+                        "id": voting_id,
+                        "error": str(exc),
+                    }
+                )
+                continue
+            if legislator_camara_id is None:
+                continue
+            actual_ids.add(legislator_camara_id)
+            if vote_value != VoteValue.AUSENCIA:
+                actual_non_absent += 1
+            legislator_payloads.append(raw_vote)
+            vote_specs.append(
+                _vote_spec_from_payload(
+                    payload=raw_vote,
+                    legislator_camara_id=legislator_camara_id,
+                    value=vote_value,
+                    legislature_id=legislature_id or deputy_legislature_id(raw_vote),
+                )
+            )
+
+        for camara_id, deputy in active_by_id.items():
+            if camara_id in actual_ids:
+                continue
+            legislator_payloads.append(deputy)
+            vote_specs.append(
+                _vote_spec_from_payload(
+                    payload={"computed": True, "source": "active_roster"},
+                    legislator_camara_id=camara_id,
+                    value=VoteValue.AUSENCIA,
+                    legislature_id=legislature_id or deputy_legislature_id(deputy),
+                    fallback_legislator=deputy,
+                )
+            )
+
+        if not vote_specs:
+            return None
+
+        denominator = len(active_by_id) if active_by_id else len(actual_ids)
+        return {
+            "voting_id": voting_id,
+            "proposition_id": proposition_db_id,
+            "uri": voting_payload.get("uri"),
+            "start_at": start_at,
+            "end_at": pick_voting_end(voting_payload),
+            "description": voting_payload.get("descricao"),
+            "result": pick_voting_result(voting_payload),
+            "raw_payload": voting_payload,
+            "participation_rate": actual_non_absent / denominator if denominator else 0.0,
+            "legislature_id": legislature_id,
+            "legislator_payloads": legislator_payloads,
+            "vote_specs": vote_specs,
+        }
+
+    async def _upsert_proposition_with_detail(
+        self,
+        proposition_summary: dict[str, Any],
+    ) -> Proposition:
+        proposition_payload = _proposition_payload_from_file(proposition_summary)
         async with self.sessionmaker() as session:
             proposition = await self._upsert_proposition(session, proposition_payload)
             await session.commit()
+            return proposition
 
-        result.propositions_count += 1
+    async def _ensure_proposition(self, proposition_summary: dict[str, Any]) -> int:
+        proposition_id = _proposition_id(proposition_summary)
+        if proposition_id is None:
+            raise ValueError(f"Could not identify proposition in payload: {proposition_summary}")
+        async with self.sessionmaker() as session:
+            row = (
+                await session.execute(
+                    select(Proposition).where(Proposition.camara_id == proposition_id)
+                )
+            ).scalar_one_or_none()
+            if row is not None:
+                return row.id
 
-        voting_tasks = []
-        for voting_summary in votings:
-            voting_start = pick_voting_start(voting_summary)
-            if voting_start is not None and not (start_date <= voting_start.date() <= end_date):
-                continue
-            voting_tasks.append(asyncio.create_task(self._process_voting(proposition.id, voting_summary, result)))
-            
-        if voting_tasks:
-            await asyncio.gather(*voting_tasks)
+        proposition = await self._upsert_proposition_with_detail(proposition_summary)
+        return proposition.id
 
-    async def _process_voting(
+    async def _uses_postgresql(self) -> bool:
+        async with self.sessionmaker() as session:
+            return session.get_bind().dialect.name == "postgresql"
+
+    async def _upsert_proposition_batch(self, payloads: list[dict[str, Any]]) -> None:
+        if not payloads:
+            return
+        async with self.sessionmaker() as session:
+            if session.get_bind().dialect.name == "postgresql":
+                await self._upsert_proposition_rows(session, payloads)
+            else:
+                for payload in payloads:
+                    await self._upsert_proposition(session, payload)
+            await session.commit()
+
+    async def _upsert_proposition_rows(
+        self,
+        session: AsyncSession,
+        payloads: list[dict[str, Any]],
+    ) -> None:
+        rows = [_proposition_row_from_payload(payload) for payload in payloads]
+        await self._bulk_upsert_rows(
+            session,
+            Proposition,
+            rows,
+            index_columns=["camara_id"],
+            update_columns=[
+                "uri",
+                "type_acronym",
+                "type_code",
+                "number",
+                "year",
+                "ementa",
+                "chamber_url",
+                "raw_payload",
+            ],
+        )
+
+    async def _upsert_legislator_rows(
+        self,
+        session: AsyncSession,
+        rows: list[dict[str, Any]],
+    ) -> None:
+        await self._bulk_upsert_rows(
+            session,
+            Legislator,
+            rows,
+            index_columns=["camara_id"],
+            update_columns=[
+                "uri",
+                "name",
+                "name_normalized",
+                "current_party",
+                "current_party_normalized",
+                "current_uf",
+                "current_legislature_id",
+                "photo_url",
+                "email",
+            ],
+        )
+
+    async def _upsert_legislator_term_rows(
+        self,
+        session: AsyncSession,
+        rows: list[dict[str, Any]],
+    ) -> None:
+        await self._bulk_upsert_rows(
+            session,
+            LegislatorTerm,
+            rows,
+            index_columns=["legislator_id", "legislature_id", "party", "uf"],
+            update_columns=[],
+        )
+
+    async def _upsert_voting_session_rows(
+        self,
+        session: AsyncSession,
+        rows: list[dict[str, Any]],
+    ) -> None:
+        await self._bulk_upsert_rows(
+            session,
+            VotingSession,
+            rows,
+            index_columns=["camara_id"],
+            update_columns=[
+                "uri",
+                "proposition_id",
+                "start_at",
+                "end_at",
+                "description",
+                "result",
+                "participation_rate",
+                "raw_payload",
+            ],
+        )
+
+    async def _upsert_vote_rows(
+        self,
+        session: AsyncSession,
+        rows: list[dict[str, Any]],
+    ) -> None:
+        await self._bulk_upsert_rows(
+            session,
+            Vote,
+            rows,
+            index_columns=["voting_session_id", "legislator_id"],
+            update_columns=[
+                "value",
+                "party",
+                "uf",
+                "legislature_id",
+                "legislator_name",
+                "raw_payload",
+            ],
+        )
+
+    async def _bulk_upsert_rows(
+        self,
+        session: AsyncSession,
+        model: type,
+        rows: list[dict[str, Any]],
+        *,
+        index_columns: list[str],
+        update_columns: list[str],
+    ) -> None:
+        if not rows:
+            return
+        table = model.__table__
+        unique_rows = _dedupe_rows(rows, index_columns)
+        conflict_columns = [table.c[name] for name in index_columns]
+        for chunk in _chunks(unique_rows, self.batch_size):
+            insert_stmt = pg_insert(table).values(chunk)
+            if not update_columns:
+                statement = insert_stmt.on_conflict_do_nothing(index_elements=conflict_columns)
+            else:
+                set_values = {
+                    column_name: getattr(insert_stmt.excluded, column_name)
+                    for column_name in update_columns
+                }
+                if "updated_at" in table.c:
+                    set_values["updated_at"] = func.now()
+                statement = insert_stmt.on_conflict_do_update(
+                    index_elements=conflict_columns,
+                    set_=set_values,
+                )
+            await session.execute(statement)
+
+    async def _proposition_id_map(
+        self,
+        session: AsyncSession,
+        camara_ids: Iterable[int],
+    ) -> dict[int, int]:
+        ids = list(camara_ids)
+        if not ids:
+            return {}
+        rows = await session.execute(
+            select(Proposition.camara_id, Proposition.id).where(Proposition.camara_id.in_(ids))
+        )
+        return {int(camara_id): int(row_id) for camara_id, row_id in rows.all()}
+
+    async def _legislator_id_map(
+        self,
+        session: AsyncSession,
+        camara_ids: Iterable[int],
+    ) -> dict[int, int]:
+        ids = list(camara_ids)
+        if not ids:
+            return {}
+        rows = await session.execute(
+            select(Legislator.camara_id, Legislator.id).where(Legislator.camara_id.in_(ids))
+        )
+        return {int(camara_id): int(row_id) for camara_id, row_id in rows.all()}
+
+    async def _voting_session_id_map(
+        self,
+        session: AsyncSession,
+        camara_ids: Iterable[str],
+    ) -> dict[str, int]:
+        ids = list(camara_ids)
+        if not ids:
+            return {}
+        rows = await session.execute(
+            select(VotingSession.camara_id, VotingSession.id).where(
+                VotingSession.camara_id.in_(ids)
+            )
+        )
+        return {str(camara_id): int(row_id) for camara_id, row_id in rows.all()}
+
+    async def _process_voting_payload(
         self,
         proposition_db_id: int,
+        voting_id: str,
         voting_summary: dict[str, Any],
+        voting_payload: dict[str, Any],
+        raw_votes: list[dict[str, Any]],
         result: ETLResult,
     ) -> None:
-        voting_id = str(voting_summary["id"])
-        try:
-            voting_payload = await self.client.get_voting_session(voting_id)
-        except Exception:  # noqa: BLE001
-            voting_payload = voting_summary
-
         start_at = pick_voting_start(voting_payload) or pick_voting_start(voting_summary)
         start_at = comparable_datetime(start_at)
         legislature_id = (
@@ -225,7 +801,6 @@ class CamaraETL:
         if legislature_id is not None:
             legislature_id = int(legislature_id)
 
-        raw_votes = [item async for item in self.client.iter_voting_votes(voting_id)]
         if not raw_votes:
             return
 
@@ -363,20 +938,14 @@ class CamaraETL:
         session: AsyncSession,
         payload: dict[str, Any],
     ) -> Proposition:
-        camara_id = int(payload["id"])
+        camara_id = _proposition_id(payload)
+        if camara_id is None:
+            raise ValueError(f"Could not identify proposition in payload: {payload}")
         row = (
             await session.execute(select(Proposition).where(Proposition.camara_id == camara_id))
         ).scalar_one_or_none()
-        values = {
-            "uri": payload.get("uri"),
-            "type_acronym": payload.get("siglaTipo") or payload.get("tipo") or "",
-            "type_code": payload.get("codTipo"),
-            "number": int(payload.get("numero") or 0),
-            "year": int(payload.get("ano") or 0),
-            "ementa": payload.get("ementa") or "",
-            "chamber_url": chamber_proposition_url(camara_id),
-            "raw_payload": payload,
-        }
+        values = _proposition_row_from_payload(payload)
+        values.pop("camara_id")
         if row is None:
             row = Proposition(camara_id=camara_id, **values)
             session.add(row)
@@ -632,3 +1201,166 @@ def comparable_datetime(moment: dt.datetime | None) -> dt.datetime | None:
     if moment.tzinfo is None:
         return moment.replace(tzinfo=dt.UTC)
     return moment.astimezone(dt.UTC)
+
+
+def _chunks[T](items: list[T], size: int) -> Iterable[list[T]]:
+    for index in range(0, len(items), size):
+        yield items[index:index + size]
+
+
+def _dedupe_rows(rows: list[dict[str, Any]], key_columns: list[str]) -> list[dict[str, Any]]:
+    deduped: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for row in rows:
+        deduped[tuple(row.get(column) for column in key_columns)] = row
+    return list(deduped.values())
+
+
+def _proposition_row_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    camara_id = _proposition_id(payload)
+    if camara_id is None:
+        raise ValueError(f"Could not identify proposition in payload: {payload}")
+    return {
+        "camara_id": camara_id,
+        "uri": payload.get("uri"),
+        "type_acronym": (
+            payload.get("siglaTipo")
+            or payload.get("siglaTipoProposicao")
+            or payload.get("tipo")
+            or ""
+        ),
+        "type_code": payload.get("codTipo") or payload.get("codTipoProposicao"),
+        "number": int(payload.get("numero") or payload.get("numeroProposicao") or 0),
+        "year": int(payload.get("ano") or payload.get("anoProposicao") or 0),
+        "ementa": payload.get("ementa") or "",
+        "chamber_url": chamber_proposition_url(camara_id),
+        "raw_payload": payload,
+    }
+
+
+def _legislator_row_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    camara_id = deputy_camara_id(payload)
+    if camara_id is None:
+        raise ValueError(f"Could not identify deputy in payload: {payload}")
+    deputy = deputy_payload(payload)
+    party = deputy_party(payload)
+    name = deputy_name(payload) or f"Deputado {camara_id}"
+    return {
+        "camara_id": camara_id,
+        "uri": deputy.get("uri") or payload.get("uri"),
+        "name": name,
+        "name_normalized": normalize_key(name),
+        "current_party": party,
+        "current_party_normalized": normalize_key(party) if party else None,
+        "current_uf": deputy_uf(payload),
+        "current_legislature_id": deputy_legislature_id(payload),
+        "photo_url": deputy.get("urlFoto"),
+        "email": deputy.get("email"),
+    }
+
+
+def _voting_session_row_from_info(info: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "camara_id": info["voting_id"],
+        "uri": info["uri"],
+        "proposition_id": info["proposition_id"],
+        "start_at": info["start_at"],
+        "end_at": info["end_at"],
+        "description": info["description"],
+        "result": info["result"],
+        "participation_rate": info["participation_rate"],
+        "raw_payload": info["raw_payload"],
+    }
+
+
+def _vote_spec_from_payload(
+    *,
+    payload: dict[str, Any],
+    legislator_camara_id: int,
+    value: VoteValue,
+    legislature_id: int | None,
+    fallback_legislator: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    source = fallback_legislator or payload
+    return {
+        "legislator_camara_id": legislator_camara_id,
+        "value": value,
+        "party": deputy_party(source),
+        "uf": deputy_uf(source),
+        "legislature_id": legislature_id,
+        "legislator_name": deputy_name(source),
+        "raw_payload": payload,
+    }
+
+
+def _proposition_id(payload: dict[str, Any]) -> int | None:
+    raw_id = payload.get("id") or payload.get("idProposicao") or payload.get("codProposicao")
+    if raw_id is None:
+        uri = payload.get("uriProposicao") or payload.get("uri")
+        if isinstance(uri, str):
+            raw_id = uri.rstrip("/").split("/")[-1]
+    if raw_id is None:
+        return None
+    return int(raw_id)
+
+
+def _voting_id(payload: dict[str, Any]) -> str | None:
+    raw_id = payload.get("idVotacao") or payload.get("id_votacao") or payload.get("id")
+    if raw_id is None:
+        uri = payload.get("uriVotacao") or payload.get("uri")
+        if isinstance(uri, str):
+            raw_id = uri.rstrip("/").split("/")[-1]
+    return str(raw_id) if raw_id is not None and raw_id != "" else None
+
+
+def _proposition_payload_from_file(payload: dict[str, Any]) -> dict[str, Any]:
+    proposition_id = _proposition_id(payload)
+    if proposition_id is None:
+        raise ValueError(f"Could not identify proposition in payload: {payload}")
+    return {
+        **payload,
+        "id": proposition_id,
+        "uri": payload.get("uri")
+        or payload.get("uriProposicao")
+        or f"https://dadosabertos.camara.leg.br/api/v2/proposicoes/{proposition_id}",
+        "siglaTipo": payload.get("siglaTipo") or payload.get("siglaTipoProposicao"),
+        "codTipo": payload.get("codTipo") or payload.get("codTipoProposicao"),
+        "numero": payload.get("numero") or payload.get("numeroProposicao"),
+        "ano": payload.get("ano") or payload.get("anoProposicao"),
+        "ementa": payload.get("ementa") or "",
+    }
+
+
+def _proposition_in_date_range(
+    payload: dict[str, Any],
+    start_date: dt.date,
+    end_date: dt.date,
+) -> bool:
+    presented_at = parse_date(payload.get("dataApresentacao"))
+    if presented_at is None:
+        raw_year = payload.get("ano") or payload.get("anoProposicao")
+        if raw_year is None:
+            return True
+        try:
+            year = int(raw_year)
+        except (TypeError, ValueError):
+            return True
+        return start_date.year <= year <= end_date.year
+    return start_date <= presented_at <= end_date
+
+
+def _voting_in_date_range(
+    payload: dict[str, Any],
+    start_date: dt.date,
+    end_date: dt.date,
+) -> bool:
+    started_at = pick_voting_start(payload)
+    if started_at is None:
+        raw_year = payload.get("ano")
+        if raw_year is None:
+            return True
+        try:
+            year = int(raw_year)
+        except (TypeError, ValueError):
+            return True
+        return start_date.year <= year <= end_date.year
+    return start_date <= started_at.date() <= end_date

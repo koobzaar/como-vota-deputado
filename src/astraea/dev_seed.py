@@ -173,7 +173,9 @@ async def seed_database(*, reset: bool = False) -> None:
                     await reset_database(session)
 
                 existing = await session.scalar(
-                    select(Proposition).where(Proposition.camara_id == SEED_REFERENCE_PROPOSITION_ID)
+                    select(Proposition).where(
+                        Proposition.camara_id == SEED_REFERENCE_PROPOSITION_ID
+                    )
                 )
                 if existing is not None:
                     print("Development seed already exists. Use --reset to replace it.")

@@ -19,9 +19,10 @@ from sqlalchemy import (
     UniqueConstraint,
     true,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from astraea.db.base import Base, TimestampMixin
+from astraea.text import normalize_key
 
 
 class VoteValue(StrEnum):
@@ -77,8 +78,10 @@ class Legislator(TimestampMixin, Base):
     camara_id: Mapped[int] = mapped_column(BigInteger, unique=True, index=True, nullable=False)
     uri: Mapped[str | None] = mapped_column(String(500))
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    name_normalized: Mapped[str | None] = mapped_column(String(255), index=True)
     civil_name: Mapped[str | None] = mapped_column(String(255))
     current_party: Mapped[str | None] = mapped_column(String(40), index=True)
+    current_party_normalized: Mapped[str | None] = mapped_column(String(40), index=True)
     current_uf: Mapped[str | None] = mapped_column(String(2), index=True)
     current_legislature_id: Mapped[int | None] = mapped_column(Integer)
     photo_url: Mapped[str | None] = mapped_column(String(500))
@@ -112,6 +115,16 @@ class Legislator(TimestampMixin, Base):
         cascade="all, delete-orphan",
         lazy="selectin",
     )
+
+    @validates("name")
+    def _normalize_name(self, _key: str, value: str) -> str:
+        self.name_normalized = normalize_key(value)
+        return value
+
+    @validates("current_party")
+    def _normalize_current_party(self, _key: str, value: str | None) -> str | None:
+        self.current_party_normalized = normalize_key(value) if value else None
+        return value
 
 
 class LegislatorTerm(TimestampMixin, Base):
