@@ -197,6 +197,134 @@ async def test_legislator_filters_and_profile(api_client: AsyncClient, seeded: N
 
 
 @pytest.fixture
+async def seeded_legislator_vote_totals(sessionmaker: async_sessionmaker) -> None:
+    async with sessionmaker() as session:
+        legislator = Legislator(
+            camara_id=42,
+            name="Deputada Contagem",
+            current_party="AAA",
+            current_uf="SP",
+            current_legislature_id=57,
+        )
+        prop_2025 = Proposition(
+            camara_id=4201,
+            type_acronym="PL",
+            number=1,
+            year=2025,
+            ementa="Proposicao de 2025",
+        )
+        prop_2026 = Proposition(
+            camara_id=4202,
+            type_acronym="PL",
+            number=2,
+            year=2026,
+            ementa="Proposicao de 2026",
+        )
+        session.add_all([legislator, prop_2025, prop_2026])
+        await session.flush()
+
+        sessions = [
+            VotingSession(
+                camara_id=f"totals-{index}",
+                proposition_id=prop_2026.id if year == 2026 else prop_2025.id,
+                start_at=dt.datetime(year, month, 1, 12, tzinfo=dt.UTC),
+                participation_rate=1.0,
+            )
+            for index, (year, month) in enumerate(
+                [(2026, 4), (2026, 3), (2026, 2), (2025, 5), (2025, 4)],
+                start=1,
+            )
+        ]
+        session.add_all(sessions)
+        await session.flush()
+
+        for voting_session, value in zip(
+            sessions,
+            [
+                VoteValue.SIM,
+                VoteValue.NAO,
+                VoteValue.AUSENCIA,
+                VoteValue.SIM,
+                VoteValue.ABSTENCAO,
+            ],
+            strict=True,
+        ):
+            session.add(
+                Vote(
+                    voting_session_id=voting_session.id,
+                    legislator_id=legislator.id,
+                    value=value,
+                    party="AAA",
+                    uf="SP",
+                    legislature_id=57,
+                    legislator_name="Deputada Contagem",
+                )
+            )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_legislator_vote_totals_are_aggregated_beyond_page(
+    api_client: AsyncClient,
+    seeded_legislator_vote_totals: None,
+) -> None:
+    response = await api_client.get("/api/v1/legislators/42", params={"votes_size": 2})
+    assert response.status_code == 200
+    body = response.json()
+
+    assert len(body["votes"]) == 2
+    assert body["votes_total"] == 5
+    assert body["vote_totals"] == {
+        "sim": 2,
+        "nao": 1,
+        "abstencao": 1,
+        "ausencia": 1,
+        "total": 5,
+    }
+    yearly = {item["year"]: item for item in body["vote_totals_by_year"]}
+    assert yearly[2026]["propositions_count"] == 1
+    assert yearly[2026]["voting_sessions_count"] == 3
+    assert yearly[2026]["vote_totals"] == {
+        "sim": 1,
+        "nao": 1,
+        "abstencao": 0,
+        "ausencia": 1,
+        "total": 3,
+    }
+    assert yearly[2025]["vote_totals"] == {
+        "sim": 1,
+        "nao": 0,
+        "abstencao": 1,
+        "ausencia": 0,
+        "total": 2,
+    }
+
+
+@pytest.mark.asyncio
+async def test_legislator_vote_history_can_be_filtered_by_year(
+    api_client: AsyncClient,
+    seeded_legislator_vote_totals: None,
+) -> None:
+    response = await api_client.get(
+        "/api/v1/legislators/42",
+        params={"year": 2026, "votes_size": 2},
+    )
+    assert response.status_code == 200
+    body = response.json()
+
+    assert len(body["votes"]) == 2
+    assert body["votes_total"] == 3
+    assert body["vote_totals"] == {
+        "sim": 1,
+        "nao": 1,
+        "abstencao": 0,
+        "ausencia": 1,
+        "total": 3,
+    }
+    assert {vote["proposition_id"] for vote in body["votes"]} == {4202}
+
+
+@pytest.fixture
 async def seeded_multi_propositions(sessionmaker: async_sessionmaker) -> None:
     """Create two propositions: PEC 3/2021 and PL 10/2019."""
     async with sessionmaker() as session:

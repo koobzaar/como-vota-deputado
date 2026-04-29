@@ -112,8 +112,6 @@ def deputy_legislature_id(payload: dict[str, Any]) -> int | None:
 def infer_legislature_id(moment: dt.datetime | None) -> int | None:
     if moment is None:
         return None
-    if 2019 <= moment.year <= 2022:
-        return 56
-    if 2023 <= moment.year <= 2026:
-        return 57
-    return None
+    if moment.year < 1987:
+        return None
+    return 48 + ((moment.year - 1987) // 4)

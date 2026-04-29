@@ -195,6 +195,219 @@ class FakeCamaraClient:
         return _aiter([])
 
 
+class MappingOnlyPropositionClient(FakeCamaraClient):
+    def iter_propositions(self, _params: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        return _aiter([])
+
+    def iter_voting_propositions_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "idVotacao": "123-abc",
+                    "idProposicao": 100,
+                    "uriProposicao": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/100",
+                }
+            ]
+        )
+
+
+class FailingPropositionDetailClient(MappingOnlyPropositionClient):
+    async def get_proposition(self, _proposition_id: int) -> dict[str, Any]:
+        raise RuntimeError("Synthetic proposition detail failure")
+
+
+class CrossYearVotingClient(FakeCamaraClient):
+    def iter_voting_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "id": "vote-2020",
+                    "uri": "https://dadosabertos.camara.leg.br/api/v2/votacoes/vote-2020",
+                    "dataHoraInicio": "2020-03-01T12:00:00Z",
+                    "descricao": "Votacao nominal de proposicao anterior",
+                }
+            ]
+        )
+
+    def iter_voting_propositions_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "idVotacao": "vote-2020",
+                    "idProposicao": 100,
+                    "uriProposicao": "https://dadosabertos.camara.leg.br/api/v2/proposicoes/100",
+                }
+            ]
+        )
+
+    def iter_voting_votes_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "idVotacao": "vote-2020",
+                    "tipoVoto": "Sim",
+                    "idDeputado": 1,
+                    "nomeDeputado": "Deputada A",
+                    "siglaPartido": "AAA",
+                    "siglaUf": "SP",
+                    "idLegislatura": 56,
+                }
+            ]
+        )
+
+
+class BoundaryVotingClient(FakeCamaraClient):
+    def iter_propositions(self, _params: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        return _aiter([])
+
+    def iter_voting_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "id": "vote-before",
+                    "dataHoraInicio": "2020-05-31T12:00:00Z",
+                    "descricao": "Fora do intervalo",
+                },
+                {
+                    "id": "vote-inside",
+                    "dataHoraInicio": "2020-06-01T12:00:00Z",
+                    "descricao": "Dentro do intervalo",
+                },
+                {
+                    "id": "vote-after",
+                    "dataHoraInicio": "2020-06-02T12:00:00Z",
+                    "descricao": "Fora do intervalo",
+                },
+            ]
+        )
+
+    def iter_voting_propositions_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {"idVotacao": "vote-before", "idProposicao": 100},
+                {"idVotacao": "vote-inside", "idProposicao": 101},
+                {"idVotacao": "vote-after", "idProposicao": 102},
+            ]
+        )
+
+    def iter_voting_votes_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "idVotacao": voting_id,
+                    "tipoVoto": "Sim",
+                    "idDeputado": 1,
+                    "nomeDeputado": "Deputada A",
+                    "siglaPartido": "AAA",
+                    "siglaUf": "SP",
+                    "idLegislatura": 56,
+                }
+                for voting_id in ["vote-before", "vote-inside", "vote-after"]
+            ]
+        )
+
+    async def get_proposition(self, proposition_id: int) -> dict[str, Any]:
+        return {
+            "id": proposition_id,
+            "uri": f"https://dadosabertos.camara.leg.br/api/v2/proposicoes/{proposition_id}",
+            "siglaTipo": "PL",
+            "codTipo": 139,
+            "numero": proposition_id,
+            "ano": 2020,
+            "ementa": f"Ementa {proposition_id}",
+        }
+
+
+class HistoricalRosterClient(FakeCamaraClient):
+    def __init__(self) -> None:
+        self.deputy_legislature_calls: list[int | None] = []
+
+    def iter_voting_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "id": "vote-2001",
+                    "dataHoraInicio": "2001-08-01T12:00:00Z",
+                    "descricao": "Votacao historica",
+                }
+            ]
+        )
+
+    def iter_voting_propositions_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter([{"idVotacao": "vote-2001", "idProposicao": 100}])
+
+    def iter_voting_votes_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {
+                    "idVotacao": "vote-2001",
+                    "tipoVoto": "Sim",
+                    "idDeputado": 1,
+                    "nomeDeputado": "Deputada A",
+                    "siglaPartido": "AAA",
+                    "siglaUf": "SP",
+                }
+            ]
+        )
+
+    def iter_deputies(self, params: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        legislature_id = params.get("idLegislatura")
+        self.deputy_legislature_calls.append(legislature_id)
+        return _aiter(
+            [
+                {
+                    "id": 1,
+                    "nome": "Deputada A",
+                    "siglaPartido": "AAA",
+                    "siglaUf": "SP",
+                    "idLegislatura": legislature_id,
+                },
+                {
+                    "id": 2,
+                    "nome": "Deputado B",
+                    "siglaPartido": "BBB",
+                    "siglaUf": "RJ",
+                    "idLegislatura": legislature_id,
+                },
+            ]
+        )
+
+    async def get_proposition(self, proposition_id: int) -> dict[str, Any]:
+        return {
+            "id": proposition_id,
+            "uri": f"https://dadosabertos.camara.leg.br/api/v2/proposicoes/{proposition_id}",
+            "siglaTipo": "PL",
+            "codTipo": 139,
+            "numero": 10,
+            "ano": 2001,
+            "ementa": "Ementa historica",
+        }
+
+
+class DuplicateVotingMappingClient(FakeCamaraClient):
+    def iter_propositions(self, _params: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        return _aiter([])
+
+    def iter_voting_propositions_file(self, _year: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter(
+            [
+                {"idVotacao": "123-abc", "idProposicao": 100},
+                {"idVotacao": "123-abc", "idProposicao": 101},
+            ]
+        )
+
+    async def get_proposition(self, proposition_id: int) -> dict[str, Any]:
+        return {
+            "id": proposition_id,
+            "uri": f"https://dadosabertos.camara.leg.br/api/v2/proposicoes/{proposition_id}",
+            "siglaTipo": "PL",
+            "codTipo": 139,
+            "numero": proposition_id,
+            "ano": 2019,
+            "ementa": f"Ementa {proposition_id}",
+        }
+
+
 async def _aiter(items: list[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
     for item in items:
         yield item
@@ -232,6 +445,199 @@ async def test_etl_is_idempotent_and_computes_absence(
     assert any(message.startswith("Catalog 2019:") for message in progress_messages)
     assert any(message.startswith("Voting 2019:") for message in progress_messages)
     assert any(message.startswith("Votes 2019:") for message in progress_messages)
+
+
+@pytest.mark.asyncio
+async def test_etl_enriches_missing_proposition_from_detail(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    etl = CamaraETL(
+        sessionmaker=sessionmaker,
+        client=MappingOnlyPropositionClient(),  # type: ignore[arg-type]
+    )
+
+    result = await etl.run(
+        start_date=dt.date(2019, 1, 1),
+        end_date=dt.date(2019, 12, 31),
+    )
+
+    async with sessionmaker() as session:
+        proposition = (await session.execute(select(Proposition))).scalar_one()
+        sessions = (await session.execute(select(func.count(VotingSession.id)))).scalar_one()
+
+    assert result.errors == []
+    assert proposition.type_acronym == "PL"
+    assert proposition.number == 10
+    assert proposition.year == 2019
+    assert proposition.ementa == "Ementa oficial detalhada"
+    assert sessions == 1
+
+
+@pytest.mark.asyncio
+async def test_etl_imports_voting_by_voting_year_not_proposition_year(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    etl = CamaraETL(
+        sessionmaker=sessionmaker,
+        client=CrossYearVotingClient(),  # type: ignore[arg-type]
+    )
+
+    result = await etl.run(
+        start_date=dt.date(2020, 1, 1),
+        end_date=dt.date(2020, 12, 31),
+    )
+
+    async with sessionmaker() as session:
+        proposition = (await session.execute(select(Proposition))).scalar_one()
+        voting_session = (await session.execute(select(VotingSession))).scalar_one()
+
+    assert result.errors == []
+    assert proposition.year == 2019
+    assert voting_session.camara_id == "vote-2020"
+    assert voting_session.start_at == dt.datetime(2020, 3, 1, 12, 0)
+
+
+@pytest.mark.asyncio
+async def test_etl_filters_votings_by_selected_date_range(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    etl = CamaraETL(
+        sessionmaker=sessionmaker,
+        client=BoundaryVotingClient(),  # type: ignore[arg-type]
+    )
+
+    result = await etl.run(
+        start_date=dt.date(2020, 6, 1),
+        end_date=dt.date(2020, 6, 1),
+    )
+
+    async with sessionmaker() as session:
+        voting_ids = (
+            await session.execute(select(VotingSession.camara_id).order_by(VotingSession.camara_id))
+        ).scalars().all()
+
+    assert result.errors == []
+    assert voting_ids == ["vote-inside"]
+
+
+@pytest.mark.asyncio
+async def test_etl_uses_voting_session_legislature_for_historical_absences(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    client = HistoricalRosterClient()
+    etl = CamaraETL(sessionmaker=sessionmaker, client=client)  # type: ignore[arg-type]
+
+    result = await etl.run(
+        start_date=dt.date(2001, 1, 1),
+        end_date=dt.date(2001, 12, 31),
+    )
+
+    async with sessionmaker() as session:
+        votes = (await session.execute(select(Vote).order_by(Vote.value))).scalars().all()
+
+    assert result.errors == []
+    assert 51 in client.deputy_legislature_calls
+    assert sorted(vote.value for vote in votes) == [VoteValue.AUSENCIA, VoteValue.SIM]
+    assert {vote.legislature_id for vote in votes} == {51}
+
+
+@pytest.mark.asyncio
+async def test_etl_uses_one_deterministic_mapping_per_voting_session(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    etl = CamaraETL(
+        sessionmaker=sessionmaker,
+        client=DuplicateVotingMappingClient(),  # type: ignore[arg-type]
+    )
+
+    result = await etl.run(
+        start_date=dt.date(2019, 1, 1),
+        end_date=dt.date(2019, 12, 31),
+    )
+
+    async with sessionmaker() as session:
+        linked_proposition_id = (
+            await session.execute(
+                select(Proposition.camara_id).join(
+                    VotingSession,
+                    VotingSession.proposition_id == Proposition.id,
+                )
+            )
+        ).scalar_one()
+        session_count = (await session.execute(select(func.count(VotingSession.id)))).scalar_one()
+
+    assert result.errors == []
+    assert session_count == 1
+    assert linked_proposition_id == 100
+
+
+@pytest.mark.asyncio
+async def test_etl_repairs_existing_incomplete_proposition_from_detail(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    async with sessionmaker() as session:
+        session.add(
+            Proposition(
+                camara_id=100,
+                uri="https://dadosabertos.camara.leg.br/api/v2/proposicoes/100",
+                type_acronym="",
+                number=0,
+                year=0,
+                ementa="",
+                chamber_url="https://www.camara.leg.br/proposicoesWeb/fichadetramitacao?idProposicao=100",
+            )
+        )
+        await session.commit()
+
+    etl = CamaraETL(
+        sessionmaker=sessionmaker,
+        client=MappingOnlyPropositionClient(),  # type: ignore[arg-type]
+    )
+
+    result = await etl.run(
+        start_date=dt.date(2019, 1, 1),
+        end_date=dt.date(2019, 12, 31),
+    )
+
+    async with sessionmaker() as session:
+        proposition = (await session.execute(select(Proposition))).scalar_one()
+        sessions = (await session.execute(select(func.count(VotingSession.id)))).scalar_one()
+
+    assert result.errors == []
+    assert proposition.type_acronym == "PL"
+    assert proposition.number == 10
+    assert proposition.year == 2019
+    assert proposition.ementa == "Ementa oficial detalhada"
+    assert sessions == 1
+
+
+@pytest.mark.asyncio
+async def test_etl_skips_missing_proposition_when_detail_enrichment_fails(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    etl = CamaraETL(
+        sessionmaker=sessionmaker,
+        client=FailingPropositionDetailClient(),  # type: ignore[arg-type]
+    )
+
+    result = await etl.run(
+        start_date=dt.date(2019, 1, 1),
+        end_date=dt.date(2019, 12, 31),
+    )
+
+    async with sessionmaker() as session:
+        propositions = (await session.execute(select(Proposition))).scalars().all()
+        sessions = (await session.execute(select(func.count(VotingSession.id)))).scalar_one()
+
+    assert propositions == []
+    assert sessions == 0
+    assert result.errors == [
+        {
+            "entity": "proposition_enrichment",
+            "id": 100,
+            "error": "Synthetic proposition detail failure",
+        }
+    ]
 
 
 class FakeCamaraClientNumericResult(FakeCamaraClient):

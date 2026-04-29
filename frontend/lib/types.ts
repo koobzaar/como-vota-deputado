@@ -185,6 +185,13 @@ export type LegislatorVote = {
   justification: VoteJustification | null;
 };
 
+export type LegislatorVoteYearSummary = {
+  year: number;
+  propositions_count: number;
+  voting_sessions_count: number;
+  vote_totals: VoteValueTotals;
+};
+
 export type LegislatorDetail = LegislatorSummary & {
   email: string | null;
   civil_name: string | null;
@@ -208,6 +215,8 @@ export type LegislatorDetail = LegislatorSummary & {
   votes_total: number;
   votes_page: number;
   votes_size: number;
+  vote_totals: VoteValueTotals;
+  vote_totals_by_year: LegislatorVoteYearSummary[];
 };
 
 export type SectionState = "AVAILABLE" | "EMPTY" | "UNAVAILABLE";

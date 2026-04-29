@@ -75,6 +75,44 @@ class CamaraETL:
         if self.progress is not None:
             self.progress(message)
 
+    def _voting_legislature_id(
+        self,
+        *,
+        voting_payload: dict[str, Any],
+        raw_votes: list[dict[str, Any]],
+        result: ETLResult,
+        voting_id: str,
+        voting_summary: dict[str, Any] | None = None,
+    ) -> int | None:
+        start_at = comparable_datetime(
+            pick_voting_start(voting_payload)
+            or (pick_voting_start(voting_summary) if voting_summary else None)
+        )
+        raw_id = voting_payload.get("idLegislatura")
+        if raw_id is None and voting_summary is not None:
+            raw_id = voting_summary.get("idLegislatura")
+        if raw_id is None:
+            for raw_vote in raw_votes:
+                raw_id = deputy_legislature_id(raw_vote)
+                if raw_id is not None:
+                    break
+        if raw_id is None:
+            raw_id = infer_legislature_id(start_at)
+        if raw_id is not None:
+            return int(raw_id)
+
+        result.errors.append(
+            {
+                "entity": "voting_legislature",
+                "id": voting_id,
+                "error": (
+                    "Could not infer legislature for voting session; "
+                    "computed absences skipped"
+                ),
+            }
+        )
+        return None
+
     async def run(
         self,
         start_date: dt.date,
@@ -225,41 +263,33 @@ class CamaraETL:
                 "votings in range"
             )
 
-            self._progress(f"Votes {year}: reading votacoesVotos-{year}.json")
-            votes_by_voting_id: dict[str, list[dict[str, Any]]] = {}
-            vote_file_rows = 0
-            vote_rows_in_range = 0
-            async for raw_vote in self.client.iter_voting_votes_file(year):
-                vote_file_rows += 1
-                voting_id = _voting_id(raw_vote)
-                if voting_id is None or voting_id not in voting_rows:
-                    continue
-                vote_rows_in_range += 1
-                votes_by_voting_id.setdefault(voting_id, []).append(raw_vote)
-                if vote_file_rows % 100_000 == 0:
-                    self._progress(
-                        f"Votes {year}: scanned {vote_file_rows} rows, "
-                        f"kept {vote_rows_in_range}"
-                    )
-            self._progress(
-                f"Votes {year}: loaded {vote_rows_in_range}/{vote_file_rows} rows "
-                "for votings in range"
+            votes_result, mappings_result = await asyncio.gather(
+                self._load_votes_by_voting_id(year, voting_rows),
+                self._load_voting_mappings(year),
+                return_exceptions=True,
             )
 
-            self._progress(f"Voting mappings {year}: reading votacoesProposicoes-{year}.json")
-            try:
-                mappings = [
-                    item async for item in self.client.iter_voting_propositions_file(year)
-                ]
-            except Exception as exc:  # noqa: BLE001
+            if isinstance(votes_result, Exception):
+                result.errors.append(
+                    {
+                        "entity": "voting_votes",
+                        "id": year,
+                        "error": str(votes_result),
+                    }
+                )
+                continue
+            votes_by_voting_id = votes_result
+
+            if isinstance(mappings_result, Exception):
                 result.errors.append(
                     {
                         "entity": "voting_enrichment",
                         "id": year,
-                        "error": str(exc),
+                        "error": str(mappings_result),
                     }
                 )
                 continue
+            mappings = mappings_result
 
             if await self._uses_postgresql():
                 year_pairs = await self._process_voting_year_bulk(
@@ -279,15 +309,22 @@ class CamaraETL:
                     break
                 continue
 
+            selected = _select_voting_mappings(
+                voting_rows=voting_rows,
+                votes_by_voting_id=votes_by_voting_id,
+                mappings=mappings,
+                max_pairs=(
+                    None
+                    if max_propositions is None
+                    else max(max_propositions - processed_pairs, 0)
+                ),
+            )
             year_pairs = 0
-            for mapping in mappings:
+            for voting_id, _proposition_id, voting_payload, mapping in selected:
                 try:
-                    voting_id = _voting_id(mapping)
-                    proposition_id = _proposition_id(mapping)
-                    if voting_id is None or proposition_id is None or voting_id not in voting_rows:
+                    proposition_db_id = await self._ensure_proposition(mapping, result)
+                    if proposition_db_id is None:
                         continue
-                    voting_payload = voting_rows[voting_id]
-                    proposition_db_id = await self._ensure_proposition(mapping)
                     await self._process_voting_payload(
                         proposition_db_id=proposition_db_id,
                         voting_id=voting_id,
@@ -303,8 +340,6 @@ class CamaraETL:
                             f"Voting mappings {year}: processed {year_pairs}/"
                             f"{len(mappings)} proposition-voting links"
                         )
-                    if max_propositions is not None and processed_pairs >= max_propositions:
-                        break
                 except Exception as exc:  # noqa: BLE001
                     result.errors.append(
                         {
@@ -320,6 +355,37 @@ class CamaraETL:
             if max_propositions is not None and processed_pairs >= max_propositions:
                 break
 
+    async def _load_votes_by_voting_id(
+        self,
+        year: int,
+        voting_rows: dict[str, dict[str, Any]],
+    ) -> dict[str, list[dict[str, Any]]]:
+        self._progress(f"Votes {year}: reading votacoesVotos-{year}.json")
+        votes_by_voting_id: dict[str, list[dict[str, Any]]] = {}
+        vote_file_rows = 0
+        vote_rows_in_range = 0
+        async for raw_vote in self.client.iter_voting_votes_file(year):
+            vote_file_rows += 1
+            voting_id = _voting_id(raw_vote)
+            if voting_id is None or voting_id not in voting_rows:
+                continue
+            vote_rows_in_range += 1
+            votes_by_voting_id.setdefault(voting_id, []).append(raw_vote)
+            if vote_file_rows % 100_000 == 0:
+                self._progress(
+                    f"Votes {year}: scanned {vote_file_rows} rows, "
+                    f"kept {vote_rows_in_range}"
+                )
+        self._progress(
+            f"Votes {year}: loaded {vote_rows_in_range}/{vote_file_rows} rows "
+            "for votings in range"
+        )
+        return votes_by_voting_id
+
+    async def _load_voting_mappings(self, year: int) -> list[dict[str, Any]]:
+        self._progress(f"Voting mappings {year}: reading votacoesProposicoes-{year}.json")
+        return [item async for item in self.client.iter_voting_propositions_file(year)]
+
     async def _process_voting_year_bulk(
         self,
         *,
@@ -334,25 +400,16 @@ class CamaraETL:
             return 0
 
         started_at = time.perf_counter()
-        selected: list[tuple[str, int, dict[str, Any], dict[str, Any]]] = []
-        seen_votings: set[str] = set()
-        missing_propositions: dict[int, dict[str, Any]] = {}
-
-        for mapping in mappings:
-            voting_id = _voting_id(mapping)
-            proposition_id = _proposition_id(mapping)
-            if voting_id is None or proposition_id is None or voting_id not in voting_rows:
-                continue
-            if voting_id in seen_votings:
-                continue
-            raw_votes = votes_by_voting_id.get(voting_id, [])
-            if not raw_votes:
-                continue
-            seen_votings.add(voting_id)
-            selected.append((voting_id, proposition_id, voting_rows[voting_id], mapping))
-            missing_propositions[proposition_id] = mapping
-            if max_pairs is not None and len(selected) >= max_pairs:
-                break
+        selected = _select_voting_mappings(
+            voting_rows=voting_rows,
+            votes_by_voting_id=votes_by_voting_id,
+            mappings=mappings,
+            max_pairs=max_pairs,
+        )
+        missing_propositions = {
+            proposition_id: mapping
+            for _voting_id, proposition_id, _voting_payload, mapping in selected
+        }
 
         if not selected:
             self._progress(f"Voting mappings {year}: complete, processed 0/{len(mappings)} votings")
@@ -360,15 +417,21 @@ class CamaraETL:
 
         proposition_ids = {proposition_id for _, proposition_id, _, _ in selected}
         async with self.sessionmaker() as session:
-            proposition_map = await self._proposition_id_map(session, proposition_ids)
-            missing_payloads = [
-                _proposition_payload_from_file(missing_propositions[camara_id])
-                for camara_id in proposition_ids
-                if camara_id not in proposition_map
-            ]
-            await self._upsert_proposition_rows(session, missing_payloads)
-            if missing_payloads:
-                proposition_map = await self._proposition_id_map(session, proposition_ids)
+            proposition_map = await self._usable_proposition_id_map(session, proposition_ids)
+
+            enrichment_payloads = []
+            for camara_id in sorted(proposition_ids - set(proposition_map)):
+                payload = await self._proposition_enrichment_payload(
+                    camara_id,
+                    missing_propositions[camara_id],
+                    result,
+                )
+                if payload is not None:
+                    enrichment_payloads.append(payload)
+
+            await self._upsert_proposition_rows(session, enrichment_payloads)
+            if enrichment_payloads:
+                proposition_map = await self._usable_proposition_id_map(session, proposition_ids)
 
             session_infos: list[dict[str, Any]] = []
             legislator_payloads: dict[int, dict[str, Any]] = {}
@@ -495,9 +558,12 @@ class CamaraETL:
         result: ETLResult,
     ) -> dict[str, Any] | None:
         start_at = comparable_datetime(pick_voting_start(voting_payload))
-        legislature_id = voting_payload.get("idLegislatura") or infer_legislature_id(start_at)
-        if legislature_id is not None:
-            legislature_id = int(legislature_id)
+        legislature_id = self._voting_legislature_id(
+            voting_payload=voting_payload,
+            raw_votes=raw_votes,
+            result=result,
+            voting_id=voting_id,
+        )
 
         active_deputies = await self._active_deputies(legislature_id)
         active_by_id = {
@@ -583,20 +649,40 @@ class CamaraETL:
             await session.commit()
             return proposition
 
-    async def _ensure_proposition(self, proposition_summary: dict[str, Any]) -> int:
+    async def _ensure_proposition(
+        self,
+        proposition_summary: dict[str, Any],
+        result: ETLResult,
+    ) -> int | None:
         proposition_id = _proposition_id(proposition_summary)
         if proposition_id is None:
             raise ValueError(f"Could not identify proposition in payload: {proposition_summary}")
         async with self.sessionmaker() as session:
             row = (
                 await session.execute(
-                    select(Proposition).where(Proposition.camara_id == proposition_id)
+                    select(
+                        Proposition.id,
+                        Proposition.type_acronym,
+                        Proposition.number,
+                        Proposition.year,
+                        Proposition.ementa,
+                    ).where(Proposition.camara_id == proposition_id)
                 )
-            ).scalar_one_or_none()
+            ).one_or_none()
             if row is not None:
-                return row.id
+                row_id, type_acronym, number, year, ementa = row
+                if _proposition_metadata_is_complete(type_acronym, number, year, ementa):
+                    return int(row_id)
 
-        proposition = await self._upsert_proposition_with_detail(proposition_summary)
+        payload = await self._proposition_enrichment_payload(
+            proposition_id,
+            proposition_summary,
+            result,
+        )
+        if payload is None:
+            return None
+
+        proposition = await self._upsert_proposition_with_detail(payload)
         return proposition.id
 
     async def _uses_postgresql(self) -> bool:
@@ -729,7 +815,13 @@ class CamaraETL:
         table = model.__table__
         unique_rows = _dedupe_rows(rows, index_columns)
         conflict_columns = [table.c[name] for name in index_columns]
-        max_rows = _bind_safe_chunk_size(unique_rows, self.batch_size)
+        # Use the table's column count — SQLAlchemy may emit more columns than
+        # the dict keys (e.g. columns with Python-side defaults like
+        # ``interaction_count``).
+        table_column_count = len(table.columns)
+        max_rows = _bind_safe_chunk_size(
+            unique_rows, self.batch_size, table_column_count=table_column_count,
+        )
         for chunk in _chunks(unique_rows, max_rows):
             insert_stmt = pg_insert(table).values(chunk)
             if not update_columns:
@@ -747,7 +839,7 @@ class CamaraETL:
                 )
             await session.execute(statement)
 
-    async def _proposition_id_map(
+    async def _usable_proposition_id_map(
         self,
         session: AsyncSession,
         camara_ids: Iterable[int],
@@ -756,9 +848,67 @@ class CamaraETL:
         if not ids:
             return {}
         rows = await session.execute(
-            select(Proposition.camara_id, Proposition.id).where(Proposition.camara_id.in_(ids))
+            select(
+                Proposition.camara_id,
+                Proposition.id,
+                Proposition.type_acronym,
+                Proposition.number,
+                Proposition.year,
+                Proposition.ementa,
+            ).where(Proposition.camara_id.in_(ids))
         )
-        return {int(camara_id): int(row_id) for camara_id, row_id in rows.all()}
+        return {
+            int(camara_id): int(row_id)
+            for camara_id, row_id, type_acronym, number, year, ementa in rows.all()
+            if _proposition_metadata_is_complete(type_acronym, number, year, ementa)
+        }
+
+    async def _proposition_enrichment_payload(
+        self,
+        proposition_id: int,
+        fallback_payload: dict[str, Any],
+        result: ETLResult,
+    ) -> dict[str, Any] | None:
+        try:
+            payload = await self.client.get_proposition(proposition_id)
+        except Exception as exc:  # noqa: BLE001
+            if _proposition_payload_metadata_is_complete(fallback_payload):
+                return _proposition_payload_from_file(fallback_payload)
+            result.errors.append(
+                {
+                    "entity": "proposition_enrichment",
+                    "id": proposition_id,
+                    "error": str(exc),
+                }
+            )
+            return None
+
+        try:
+            normalized = _proposition_payload_from_file(payload)
+        except Exception as exc:  # noqa: BLE001
+            result.errors.append(
+                {
+                    "entity": "proposition_enrichment",
+                    "id": proposition_id,
+                    "error": str(exc),
+                }
+            )
+            return None
+
+        if _proposition_payload_metadata_is_complete(normalized):
+            return normalized
+
+        if _proposition_payload_metadata_is_complete(fallback_payload):
+            return _proposition_payload_from_file(fallback_payload)
+
+        result.errors.append(
+            {
+                "entity": "proposition_enrichment",
+                "id": proposition_id,
+                "error": "Camara proposition detail is incomplete",
+            }
+        )
+        return None
 
     async def _legislator_id_map(
         self,
@@ -799,13 +949,13 @@ class CamaraETL:
     ) -> None:
         start_at = pick_voting_start(voting_payload) or pick_voting_start(voting_summary)
         start_at = comparable_datetime(start_at)
-        legislature_id = (
-            voting_payload.get("idLegislatura")
-            or voting_summary.get("idLegislatura")
-            or infer_legislature_id(start_at)
+        legislature_id = self._voting_legislature_id(
+            voting_payload=voting_payload,
+            raw_votes=raw_votes,
+            result=result,
+            voting_id=voting_id,
+            voting_summary=voting_summary,
         )
-        if legislature_id is not None:
-            legislature_id = int(legislature_id)
 
         if not raw_votes:
             return
@@ -1218,14 +1368,25 @@ def _bind_safe_chunk_size(
     rows: list[dict[str, Any]],
     batch_size: int,
     budget: int = POSTGRES_BULK_UPSERT_PARAMETER_BUDGET,
+    *,
+    table_column_count: int | None = None,
 ) -> int:
     """Return the max number of rows per INSERT that fits within *budget* bind parameters.
 
-    If *rows* is empty, returns *batch_size* unchanged (the caller will short-circuit anyway).
+    *table_column_count*, when provided, is the number of columns on the target
+    table.  This is the authoritative source because SQLAlchemy may include
+    columns that are absent from the row dicts (e.g. those with Python-side
+    defaults like ``Proposition.interaction_count``).
+
+    If *rows* is empty, returns *batch_size* unchanged (the caller will
+    short-circuit anyway).
     """
     if not rows:
         return batch_size
-    params_per_row = len(rows[0])
+    if table_column_count is not None and table_column_count > 0:
+        params_per_row = table_column_count
+    else:
+        params_per_row = len(rows[0])
     if params_per_row <= 0:
         return batch_size
     max_rows = max(1, budget // params_per_row)
@@ -1237,6 +1398,69 @@ def _dedupe_rows(rows: list[dict[str, Any]], key_columns: list[str]) -> list[dic
     for row in rows:
         deduped[tuple(row.get(column) for column in key_columns)] = row
     return list(deduped.values())
+
+
+def _select_voting_mappings(
+    *,
+    voting_rows: dict[str, dict[str, Any]],
+    votes_by_voting_id: dict[str, list[dict[str, Any]]],
+    mappings: list[dict[str, Any]],
+    max_pairs: int | None,
+) -> list[tuple[str, int, dict[str, Any], dict[str, Any]]]:
+    selected: list[tuple[str, int, dict[str, Any], dict[str, Any]]] = []
+    seen_votings: set[str] = set()
+
+    for mapping in mappings:
+        voting_id = _voting_id(mapping)
+        proposition_id = _proposition_id(mapping)
+        if voting_id is None or proposition_id is None or voting_id not in voting_rows:
+            continue
+        if voting_id in seen_votings or not votes_by_voting_id.get(voting_id):
+            continue
+        seen_votings.add(voting_id)
+        selected.append((voting_id, proposition_id, voting_rows[voting_id], mapping))
+        if max_pairs is not None and len(selected) >= max_pairs:
+            break
+
+    return selected
+
+
+def _proposition_metadata_is_complete(
+    type_acronym: Any,
+    number: Any,
+    year: Any,
+    ementa: Any,
+) -> bool:
+    return (
+        isinstance(type_acronym, str)
+        and bool(type_acronym.strip())
+        and _nonzero_int(number)
+        and _nonzero_int(year)
+        and isinstance(ementa, str)
+        and bool(ementa.strip())
+    )
+
+
+def _proposition_payload_metadata_is_complete(payload: dict[str, Any]) -> bool:
+    try:
+        normalized = _proposition_payload_from_file(payload)
+    except Exception:  # noqa: BLE001
+        return False
+    return _proposition_metadata_is_complete(
+        normalized.get("siglaTipo"),
+        normalized.get("numero"),
+        normalized.get("ano"),
+        normalized.get("ementa"),
+    )
+
+
+def _nonzero_int(value: Any) -> bool:
+    if value is None or value == "":
+        return False
+    try:
+        return int(value) != 0
+    except (TypeError, ValueError):
+        return False
 
 
 def _proposition_row_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1322,6 +1546,14 @@ def _proposition_id(payload: dict[str, Any]) -> int | None:
         uri = payload.get("uriProposicao") or payload.get("uri")
         if isinstance(uri, str):
             raw_id = uri.rstrip("/").split("/")[-1]
+    if raw_id is None:
+        prop = payload.get("proposicao_") or payload.get("proposicao")
+        if isinstance(prop, dict):
+            raw_id = prop.get("id") or prop.get("idProposicao") or prop.get("codProposicao")
+            if raw_id is None:
+                uri = prop.get("uriProposicao") or prop.get("uri")
+                if isinstance(uri, str):
+                    raw_id = uri.rstrip("/").split("/")[-1]
     if raw_id is None:
         return None
     return int(raw_id)

@@ -45,6 +45,6 @@ next-env.d.ts
 
 # agent and trash
 .codex
-.agent/
+.agents/
 AGENTS.md
 *.patch

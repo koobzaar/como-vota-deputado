@@ -34,6 +34,8 @@ def test_parse_datetime_accepts_z_suffix() -> None:
 
 
 def test_infer_legislature_id_from_year() -> None:
+    assert infer_legislature_id(dt.datetime(2001, 12, 31, tzinfo=dt.UTC)) == 51
     assert infer_legislature_id(dt.datetime(2019, 1, 1, tzinfo=dt.UTC)) == 56
     assert infer_legislature_id(dt.datetime(2023, 1, 1, tzinfo=dt.UTC)) == 57
-
+    assert infer_legislature_id(dt.datetime(2027, 1, 1, tzinfo=dt.UTC)) == 58
+    assert infer_legislature_id(dt.datetime(1986, 12, 31, tzinfo=dt.UTC)) is None

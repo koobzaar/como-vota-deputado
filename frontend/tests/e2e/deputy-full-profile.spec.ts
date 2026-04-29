@@ -15,7 +15,9 @@ test("deputy annual summary stays slim while switching years", async ({ page }) 
   await expect(page.getByText("Histórico parlamentar")).not.toBeVisible();
 
   const yearSelect = page.getByTestId("deputy-year-select");
-  const years = data.deputyFullProfile.available_years;
+  const years = data.deputy.vote_totals_by_year.map((item) => item.year);
+  const expectedOptions = years.length > 0 ? years : [data.deputyFullProfile.selected_year];
+  await expect(yearSelect.locator("option")).toHaveCount(expectedOptions.length);
   if (years.length > 1) {
     const targetYear = years[0];
     await yearSelect.selectOption(String(targetYear));

@@ -4,7 +4,7 @@ import datetime as dt
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, extract, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -17,9 +17,11 @@ from astraea.api.schemas import (
     LegislatorSummary,
     LegislatorTermRead,
     LegislatorVoteRead,
+    LegislatorVoteYearSummary,
     Page,
     VoteJustificationRead,
     VoteJustificationWrite,
+    VoteValueTotals,
 )
 from astraea.camara.deputy_profiles import load_legislator_full_profile
 from astraea.camara.normalizers import infer_legislature_id
@@ -30,6 +32,7 @@ from astraea.db.models import (
     LegislatorVoteJustification,
     Proposition,
     Vote,
+    VoteValue,
     VotingSession,
 )
 from astraea.text import normalize_key
@@ -57,6 +60,26 @@ def _justification_read(row: LegislatorVoteJustification | None) -> VoteJustific
         source_url=row.source_url,
         text=row.text,
         updated_at=row.updated_at,
+    )
+
+
+def _vote_totals_from_row(row: object) -> VoteValueTotals:
+    return VoteValueTotals(
+        sim=int(getattr(row, "sim", 0) or 0),
+        nao=int(getattr(row, "nao", 0) or 0),
+        abstencao=int(getattr(row, "abstencao", 0) or 0),
+        ausencia=int(getattr(row, "ausencia", 0) or 0),
+        total=int(getattr(row, "total", 0) or 0),
+    )
+
+
+def _vote_count_columns() -> tuple:
+    return (
+        func.count().filter(Vote.value == VoteValue.SIM).label("sim"),
+        func.count().filter(Vote.value == VoteValue.NAO).label("nao"),
+        func.count().filter(Vote.value == VoteValue.ABSTENCAO).label("abstencao"),
+        func.count().filter(Vote.value == VoteValue.AUSENCIA).label("ausencia"),
+        func.count().label("total"),
     )
 
 
@@ -187,6 +210,7 @@ async def get_legislator(
     session: SessionDep,
     votes_page: Annotated[int, Query(ge=1)] = 1,
     votes_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    year: Annotated[int | None, Query(ge=1900, le=2100)] = None,
 ) -> LegislatorDetail:
     row = (
         await session.execute(
@@ -206,6 +230,14 @@ async def get_legislator(
         .options(selectinload(Vote.justification))
         .order_by(VotingSession.start_at.desc().nullslast(), VotingSession.camara_id.desc())
     )
+    vote_filter_conditions = [Vote.legislator_id == row.id]
+    if year is not None:
+        start = dt.datetime(year, 1, 1, tzinfo=dt.UTC)
+        end = dt.datetime(year + 1, 1, 1, tzinfo=dt.UTC)
+        year_conditions = [VotingSession.start_at >= start, VotingSession.start_at < end]
+        votes_base = votes_base.where(*year_conditions)
+        vote_filter_conditions.extend(year_conditions)
+
     total_votes = int(
         (
             await session.execute(
@@ -213,6 +245,32 @@ async def get_legislator(
             )
         ).scalar_one()
     )
+    totals_row = (
+        await session.execute(
+            select(*_vote_count_columns())
+            .select_from(Vote)
+            .join(VotingSession, Vote.voting_session_id == VotingSession.id)
+            .where(*vote_filter_conditions)
+        )
+    ).one()
+    vote_year = extract("year", VotingSession.start_at).label("year")
+    yearly_rows = (
+        await session.execute(
+            select(
+                vote_year,
+                func.count(func.distinct(VotingSession.proposition_id)).label(
+                    "propositions_count"
+                ),
+                func.count(func.distinct(VotingSession.id)).label("voting_sessions_count"),
+                *_vote_count_columns(),
+            )
+            .select_from(Vote)
+            .join(VotingSession, Vote.voting_session_id == VotingSession.id)
+            .where(Vote.legislator_id == row.id, VotingSession.start_at.is_not(None))
+            .group_by(vote_year)
+            .order_by(vote_year.desc())
+        )
+    ).all()
     vote_rows = (
         await session.execute(votes_base.offset((votes_page - 1) * votes_size).limit(votes_size))
     ).all()
@@ -272,6 +330,16 @@ async def get_legislator(
         votes_total=total_votes,
         votes_page=votes_page,
         votes_size=votes_size,
+        vote_totals=_vote_totals_from_row(totals_row),
+        vote_totals_by_year=[
+            LegislatorVoteYearSummary(
+                year=int(year_row.year),
+                propositions_count=int(year_row.propositions_count),
+                voting_sessions_count=int(year_row.voting_sessions_count),
+                vote_totals=_vote_totals_from_row(year_row),
+            )
+            for year_row in yearly_rows
+        ],
     )
 
 

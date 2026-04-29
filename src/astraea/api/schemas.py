@@ -198,6 +198,13 @@ class LegislatorVoteRead(BaseModel):
     justification: VoteJustificationRead | None = None
 
 
+class LegislatorVoteYearSummary(BaseModel):
+    year: int
+    propositions_count: int
+    voting_sessions_count: int
+    vote_totals: VoteValueTotals
+
+
 class LegislatorDetail(LegislatorSummary):
     email: str | None
     civil_name: str | None
@@ -214,6 +221,8 @@ class LegislatorDetail(LegislatorSummary):
     votes_total: int
     votes_page: int
     votes_size: int
+    vote_totals: VoteValueTotals
+    vote_totals_by_year: list[LegislatorVoteYearSummary] = Field(default_factory=list)
 
 
 class CountMetricRead(BaseModel):

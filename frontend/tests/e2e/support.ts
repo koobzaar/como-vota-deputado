@@ -58,6 +58,7 @@ type LegislatorSummary = {
 type LegislatorDetail = LegislatorSummary & {
   votes: Array<{ voting_session_id: string; proposition_id: number; proposition_label: string }>;
   terms: Array<{ legislature_id: number }>;
+  vote_totals_by_year: Array<{ year: number }>;
 };
 
 type LegislatorFullProfile = {

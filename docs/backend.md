@@ -510,9 +510,8 @@ Important behavior:
 - `OBSTRUCAO` and `OBSTRUÇÃO` map to `VoteValue.ABSTENCAO`.
 - `AUSENCIA`, `AUSÊNCIA`, and `AUSENTE` map to `VoteValue.AUSENCIA`.
 - Datetime strings are parsed as timezone-aware UTC when no timezone is supplied.
-- Legislature ID is inferred from voting year when missing:
-  - `2019` through `2022` maps to legislature `56`.
-  - `2023` through `2026` maps to legislature `57`.
+- Legislature ID is inferred from voting year when missing, using Câmara's modern
+  four-year legislature sequence from legislature `48` in `1987` onward.
 
 Decision:
 
@@ -542,16 +541,17 @@ High-level flow:
 2. Iterate years from `start_date.year` to `end_date.year`.
 3. For each year in the date range, read the official yearly proposition file `proposicoes-{ano}.json`.
 4. Upsert every proposition in the file, including propositions with no nominal voting sessions.
-5. For each year in the date range, read the official yearly voting files `votacoes-{ano}.json`, `votacoesProposicoes-{ano}.json`, and `votacoesVotos-{ano}.json`.
+5. For each voting year in the date range, read the official yearly voting file `votacoes-{ano}.json` and filter sessions by the selected date range.
 6. Use `votacoesProposicoes` to map each voting to affected propositions without walking `/votacoes` discovery endpoints.
-7. Use `votacoesVotos` as the source for individual deputy vote rows.
-8. Fetch active deputies for the inferred legislature when materializing computed absences.
-9. Upsert legislators and their observed term snapshots.
-10. Upsert official vote records.
-11. Insert computed `AUSENCIA` records for active deputies missing from the vote list.
-12. Compute participation rate.
-13. Update proposition `last_vote_at` only when a nominal voting session is stored.
-14. Mark the run as `SUCCESS` or `FAILED`.
+7. Use `votacoesVotos` as the source for individual deputy vote rows; after in-range voting IDs are known, `votacoesVotos-{ano}.json` and `votacoesProposicoes-{ano}.json` are loaded concurrently.
+8. Enrich missing or incomplete mapped propositions from the official `/proposicoes/{id}` detail endpoint before storing voting sessions; never create new `0/0` placeholder propositions from sparse vote-mapping rows.
+9. Fetch active deputies for the voting session legislature when materializing computed absences. If a legislature cannot be inferred, official vote rows are still stored and computed absences are skipped with an ETL warning.
+10. Upsert legislators and their observed term snapshots.
+11. Upsert official vote records.
+12. Insert computed `AUSENCIA` records for active deputies missing from the vote list.
+13. Compute participation rate.
+14. Update proposition `last_vote_at` only when a nominal voting session is stored.
+15. Mark the run as `SUCCESS` or `FAILED`.
 
 Idempotency model:
 
@@ -560,6 +560,7 @@ Idempotency model:
 - Legislators are upserted by `camara_id`.
 - Votes are upserted by `(voting_session_id, legislator_id)`.
 - Legislator terms are upserted by `(legislator_id, legislature_id, party, uf)`.
+- Rerunning ETL repairs existing incomplete propositions by reloading official detail data before processing their voting mappings.
 
 Backfill runbook:
 
@@ -1074,6 +1075,7 @@ Query parameters:
 | --- | --- | --- | --- | --- |
 | `votes_page` | integer | `1` | `>= 1` | Voting history page number. |
 | `votes_size` | integer | `20` | `1..100` | Voting history page size. |
+| `year` | integer | null | `1900..2100` | Optional voting-history year filter. |
 
 Response:
 
@@ -1109,7 +1111,28 @@ Response:
   ],
   "votes_total": 1,
   "votes_page": 1,
-  "votes_size": 20
+  "votes_size": 20,
+  "vote_totals": {
+    "sim": 1,
+    "nao": 0,
+    "abstencao": 0,
+    "ausencia": 0,
+    "total": 1
+  },
+  "vote_totals_by_year": [
+    {
+      "year": 2019,
+      "propositions_count": 1,
+      "voting_sessions_count": 1,
+      "vote_totals": {
+        "sim": 1,
+        "nao": 0,
+        "abstencao": 0,
+        "ausencia": 0,
+        "total": 1
+      }
+    }
+  ]
 }
 ```
 
@@ -1122,6 +1145,8 @@ Status codes:
 Decision:
 
 - Voting history is paginated separately to prevent very large legislator profiles.
+- `vote_totals` is computed over the full filtered history, not the current page.
+- `vote_totals_by_year` is always grouped across stored vote rows with known vote dates.
 - Vote-time party and UF are returned because current legislator metadata can differ from historical vote context.
 
 ### `GET /api/v1/legislators/{legislator_id}/full-profile`

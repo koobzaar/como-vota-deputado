@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 
 import { Pagination } from "@/components/Pagination";
 import { EmptyState, ErrorMessage, LoadingMessage } from "@/components/Status";
@@ -15,7 +15,6 @@ import type {
   LegislatorDetail,
   LegislatorExpenseSummary,
   LegislatorFullProfile,
-  VoteValue,
 } from "@/lib/types";
 
 const detailCache = new Map<string, LegislatorDetail>();
@@ -29,14 +28,6 @@ export default function DeputyProfilePage() {
   );
 }
 
-type VoteCounts = Record<VoteValue, number>;
-
-function countVotes(votes: { value: VoteValue }[]): VoteCounts {
-  const counts: VoteCounts = { SIM: 0, NAO: 0, ABSTENCAO: 0, AUSENCIA: 0 };
-  for (const vote of votes) counts[vote.value] = (counts[vote.value] ?? 0) + 1;
-  return counts;
-}
-
 function DeputyProfileContent() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -47,23 +38,31 @@ function DeputyProfileContent() {
   const votesPage = queryNumber(searchParams, "votes_page", 1);
   const votesSize = queryNumber(searchParams, "votes_size", 20);
 
-  const detailCacheKey = `${params.id}:${votesPage}:${votesSize}`;
   const summaryCacheKey = `${params.id}:${selectedYear ?? "default"}`;
 
-  const [detail, setDetail] = useState<LegislatorDetail | null>(detailCache.get(detailCacheKey) ?? null);
   const [profile, setProfile] = useState<LegislatorFullProfile | null>(
     annualSummaryCache.get(summaryCacheKey) ?? null,
   );
+  const detailYear = selectedYear ?? profile?.selected_year ?? null;
+  const detailCacheKey = `${params.id}:${detailYear ?? "all"}:${votesPage}:${votesSize}`;
+  const [detail, setDetail] = useState<LegislatorDetail | null>(detailCache.get(detailCacheKey) ?? null);
   const [detailLoading, setDetailLoading] = useState(!detailCache.has(detailCacheKey));
   const [profileLoading, setProfileLoading] = useState(!annualSummaryCache.has(summaryCacheKey));
   const [detailError, setDetailError] = useState("");
   const [profileError, setProfileError] = useState("");
 
-  function update(updates: Record<string, string | number | null>) {
+  const update = useCallback((updates: Record<string, string | number | null>) => {
     router.push(`${pathname}?${nextQuery(searchParams, updates)}`);
-  }
+  }, [pathname, router, searchParams]);
 
   useEffect(() => {
+    if (detailYear === null) {
+      setDetail(null);
+      setDetailError("");
+      setDetailLoading(true);
+      return;
+    }
+
     const cached = detailCache.get(detailCacheKey) ?? null;
     setDetail(cached);
     setDetailError("");
@@ -77,7 +76,7 @@ function DeputyProfileContent() {
       setDetailLoading(true);
       try {
         const result = await apiFetch<LegislatorDetail>(`/api/v1/legislators/${params.id}`, {
-          query: { votes_page: votesPage, votes_size: votesSize },
+          query: { votes_page: votesPage, votes_size: votesSize, year: detailYear ?? undefined },
         });
         detailCache.set(detailCacheKey, result);
         if (!ignore) {
@@ -100,7 +99,7 @@ function DeputyProfileContent() {
     return () => {
       ignore = true;
     };
-  }, [detailCacheKey, params.id, votesPage, votesSize]);
+  }, [detailCacheKey, detailYear, params.id, votesPage, votesSize]);
 
   useEffect(() => {
     const cached = annualSummaryCache.get(summaryCacheKey) ?? null;
@@ -144,6 +143,27 @@ function DeputyProfileContent() {
     };
   }, [params.id, selectedYear, summaryCacheKey]);
 
+  useEffect(() => {
+    if (!detail || !profile) {
+      return;
+    }
+    const votingYears = detail.vote_totals_by_year.map((item) => item.year);
+    if (votingYears.length === 0) {
+      return;
+    }
+    const currentYear = selectedYear ?? profile.selected_year;
+    if (!votingYears.includes(currentYear)) {
+      update({ year: votingYears[0], votes_page: 1 });
+    }
+  }, [detail, profile, selectedYear, update]);
+
+  useEffect(() => {
+    if (!detail || detail.votes_total === 0 || detail.votes.length > 0 || detail.votes_page <= 1) {
+      return;
+    }
+    update({ votes_page: 1 });
+  }, [detail, update]);
+
   if (detailLoading && !detail) {
     return <LoadingMessage />;
   }
@@ -154,7 +174,6 @@ function DeputyProfileContent() {
     return <EmptyState message="Deputado não encontrado." />;
   }
 
-  const voteCounts = countVotes(detail.votes);
   const totalDisplayed = detail.votes.length;
   const rangeStart = detail.votes_total > 0 ? (detail.votes_page - 1) * detail.votes_size + 1 : 0;
   const rangeEnd = Math.min(detail.votes_page * detail.votes_size, detail.votes_total);
@@ -162,6 +181,14 @@ function DeputyProfileContent() {
   const links = profile?.header.links.slice(0, 3) || [];
   const address = profile?.header.address || officeAddress(detail);
   const birthPlace = profile?.header.birth_place || detailBirthPlace(detail);
+  const votingYearOptions = detail.vote_totals_by_year.map((item) => item.year);
+  const yearOptions =
+    votingYearOptions.length > 0
+      ? votingYearOptions
+      : profile
+        ? [profile.selected_year]
+        : [];
+  const selectedOptionYear = detailYear ?? profile?.selected_year;
 
   return (
     <div className="space-y-6" data-testid="deputy-full-profile">
@@ -272,16 +299,16 @@ function DeputyProfileContent() {
               Indicadores quantitativos e despesas oficiais do ano selecionado.
             </p>
           </div>
-          {profile ? (
+          {profile && selectedOptionYear ? (
             <label className="text-sm font-medium text-stone-700">
               Ano
               <select
                 className="mt-1 block rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-base"
                 data-testid="deputy-year-select"
                 onChange={(event) => update({ year: Number(event.target.value), votes_page: 1 })}
-                value={profile.selected_year}
+                value={selectedOptionYear}
               >
-                {profile.available_years.map((year) => (
+                {yearOptions.map((year) => (
                   <option key={year} value={year}>
                     {year}
                   </option>
@@ -335,10 +362,10 @@ function DeputyProfileContent() {
             <div className="mt-3 flex flex-wrap gap-3 rounded-2xl bg-stone-50 p-3 text-sm">
               {(
                 [
-                  ["SIM", voteCounts.SIM, "bg-emerald-100 text-emerald-900"],
-                  ["NAO", voteCounts.NAO, "bg-rose-100 text-rose-900"],
-                  ["ABSTENCAO", voteCounts.ABSTENCAO, "bg-amber-100 text-amber-900"],
-                  ["AUSENCIA", voteCounts.AUSENCIA, "bg-stone-200 text-stone-700"],
+                  ["SIM", detail.vote_totals.sim, "bg-emerald-100 text-emerald-900"],
+                  ["NAO", detail.vote_totals.nao, "bg-rose-100 text-rose-900"],
+                  ["ABSTENCAO", detail.vote_totals.abstencao, "bg-amber-100 text-amber-900"],
+                  ["AUSENCIA", detail.vote_totals.ausencia, "bg-stone-200 text-stone-700"],
                 ] as [string, number, string][]
               ).map(([label, count, classes]) => (
                 <span className={`rounded-full px-3 py-1 font-semibold ${classes}`} key={label}>
