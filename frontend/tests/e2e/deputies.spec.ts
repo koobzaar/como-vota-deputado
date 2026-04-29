@@ -1,6 +1,19 @@
 import { expect, test } from "@playwright/test";
 
-import { loadRealDataContext } from "./support";
+import { apiGet, loadRealDataContext } from "./support";
+
+type Page<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  size: number;
+};
+
+type LegislatorSummary = {
+  id: number;
+  name: string;
+  is_active: boolean;
+};
 
 test("deputy listing filters real data and deputy profile stays focused on quantitative data", async ({ page }) => {
   const data = await loadRealDataContext();
@@ -30,6 +43,17 @@ test("deputy listing filters real data and deputy profile stays focused on quant
   if (data.deputy.legislature_id) {
     await page.getByLabel("Legislature").selectOption(String(data.deputy.legislature_id));
     await expect(page).toHaveURL(new RegExp(`legislature_id=${data.deputy.legislature_id}`));
+  }
+
+  const activeDeputies = await apiGet<Page<LegislatorSummary>>(
+    "/api/v1/legislators?is_active=true&size=1",
+  );
+  if (activeDeputies.items[0]) {
+    await page.goto("/deputies");
+    await page.getByLabel("Active only").check();
+    await expect(page).toHaveURL(/is_active=true/);
+    await expect(page.getByTestId("deputy-list")).toContainText(activeDeputies.items[0].name);
+    await expect(page.getByTestId("deputy-list").getByText("Active").first()).toBeVisible();
   }
 
   await page.goto(`/deputies/${data.deputy.id}`);

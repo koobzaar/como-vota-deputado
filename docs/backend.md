@@ -211,6 +211,21 @@ Decision:
 
 - The table preserves historical term context without pretending to fully solve every party-switching edge case.
 
+### `LegislatorOrgao`
+
+Stores Câmara organ and committee membership rows for a legislator.
+
+Important fields:
+
+| Field | Meaning |
+| --- | --- |
+| `legislator_id` | Internal FK to `legislators`. |
+| `camara_orgao_id` | Official Câmara organ identifier. |
+| `orgao_sigla` | Official short organ acronym. |
+| `orgao_nome` | Official organ name, stored as text because some committee names exceed 255 characters. |
+| `cargo` | Membership role, such as titular or suplente. |
+| `start_date`, `end_date` | Membership date range when provided by Câmara. |
+
 ### `Proposition`
 
 Represents a Câmara proposition that has at least one nominal voting session ingested by the platform.
@@ -538,20 +553,23 @@ Default date range:
 High-level flow:
 
 1. Create an `ETLRun` with status `RUNNING`.
-2. Iterate years from `start_date.year` to `end_date.year`.
-3. For each year in the date range, read the official yearly proposition file `proposicoes-{ano}.json`.
-4. Upsert every proposition in the file, including propositions with no nominal voting sessions.
-5. For each voting year in the date range, read the official yearly voting file `votacoes-{ano}.json` and filter sessions by the selected date range.
-6. Use `votacoesProposicoes` to map each voting to affected propositions without walking `/votacoes` discovery endpoints.
-7. Use `votacoesVotos` as the source for individual deputy vote rows; after in-range voting IDs are known, `votacoesVotos-{ano}.json` and `votacoesProposicoes-{ano}.json` are loaded concurrently.
-8. Enrich missing or incomplete mapped propositions from the official `/proposicoes/{id}` detail endpoint before storing voting sessions; never create new `0/0` placeholder propositions from sparse vote-mapping rows.
-9. Fetch active deputies for the voting session legislature when materializing computed absences. If a legislature cannot be inferred, official vote rows are still stored and computed absences are skipped with an ETL warning.
-10. Upsert legislators and their observed term snapshots.
-11. Upsert official vote records.
-12. Insert computed `AUSENCIA` records for active deputies missing from the vote list.
-13. Compute participation rate.
-14. Update proposition `last_vote_at` only when a nominal voting session is stored.
-15. Mark the run as `SUCCESS` or `FAILED`.
+2. Infer Câmara legislatures overlapping the selected date range and sync only those deputy rosters. For example, `2019-01-01..2026-04-29` syncs legislatures `56` and `57`; a 2019-only run syncs `56`.
+3. Enrich deputy bio fields from `/deputados/{id}` only when stored bio fields are still empty.
+4. Upsert committee memberships from the official bulk files `orgaosDeputados-L{legislatura}.json`, one file per synced legislature. If one of those files fails, the ETL records an error and continues with proposition and vote ingestion.
+5. Iterate years from `start_date.year` to `end_date.year`.
+6. For each year in the date range, read the official yearly proposition file `proposicoes-{ano}.json`.
+7. Upsert every proposition in the file, including propositions with no nominal voting sessions.
+8. For each voting year in the date range, read the official yearly voting file `votacoes-{ano}.json` and filter sessions by the selected date range.
+9. Use `votacoesProposicoes` to map each voting to affected propositions without walking `/votacoes` discovery endpoints.
+10. Use `votacoesVotos` as the source for individual deputy vote rows; after in-range voting IDs are known, `votacoesVotos-{ano}.json` and `votacoesProposicoes-{ano}.json` are loaded concurrently.
+11. Enrich missing or incomplete mapped propositions from the official `/proposicoes/{id}` detail endpoint before storing voting sessions; never create new `0/0` placeholder propositions from sparse vote-mapping rows.
+12. Fetch active deputies for the voting session legislature when materializing computed absences. If a legislature cannot be inferred, official vote rows are still stored and computed absences are skipped with an ETL warning.
+13. Upsert legislators and their observed term snapshots.
+14. Upsert official vote records.
+15. Insert computed `AUSENCIA` records for active deputies missing from the vote list.
+16. Compute participation rate.
+17. Update proposition `last_vote_at` only when a nominal voting session is stored.
+18. Mark the run as `SUCCESS` or `FAILED`.
 
 Idempotency model:
 
@@ -573,6 +591,8 @@ Operational source choice:
 
 - Yearly Câmara files are the broad discovery source for proposition catalog and voting ingestion.
 - REST detail endpoints may be used for targeted enrichment, but the ETL should not enumerate propositions or voting sessions by per-entity REST calls during full backfill.
+- Deputy rosters are range-scoped by overlapping legislature instead of syncing every historical deputy or only the current Chamber.
+- Deputy committee memberships come from official `orgaosDeputados-L{legislatura}.json` bulk files instead of serialized per-deputy `/deputados/{id}/orgaos` REST calls during ETL startup.
 
 Participation rate:
 
@@ -1028,6 +1048,7 @@ Query parameters:
 | `uf` | string | null | length `2` | Current UF filter, uppercased internally. |
 | `party` | string | null | length `1..40` | Partial, accent-insensitive current party filter. |
 | `legislature_id` | integer | null | `>= 1` | Filters by observed legislator term. |
+| `is_active` | boolean | null | boolean | Filters against the current real-world Câmara legislature inferred from today's UTC date. Use `legislature_id` for historical or range-synced rosters. |
 | `name` | string | null | length `1..120` | Partial, accent-insensitive deputy name filter. |
 
 Response item shape:
@@ -1052,6 +1073,7 @@ Decision:
 
 - There is no global quality ranking.
 - Sorting is alphabetical by name.
+- `is_active=true` means active in the current Câmara legislature, not merely active in the last ETL date range.
 
 ### `GET /api/v1/legislators/{legislator_id}`
 

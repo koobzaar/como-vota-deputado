@@ -128,9 +128,7 @@ class CamaraETL:
         result = ETLResult()
         try:
             self._progress(f"ETL started for {start_date.isoformat()}..{end_date.isoformat()}")
-            self._progress("Deputies: syncing current active roster")
-            await self._sync_current_deputies()
-            self._progress("Deputies: current active roster synced")
+            await self._sync_deputies_for_range(start_date, end_date, result)
             await self._sync_proposition_catalog(
                 start_date=start_date,
                 end_date=end_date,
@@ -801,6 +799,24 @@ class CamaraETL:
             ],
         )
 
+    async def _upsert_legislator_orgao_rows(
+        self,
+        session: AsyncSession,
+        rows: list[dict[str, Any]],
+    ) -> None:
+        await self._bulk_upsert_rows(
+            session,
+            LegislatorOrgao,
+            rows,
+            index_columns=["legislator_id", "camara_orgao_id", "cargo"],
+            update_columns=[
+                "orgao_sigla",
+                "orgao_nome",
+                "start_date",
+                "end_date",
+            ],
+        )
+
     async def _bulk_upsert_rows(
         self,
         session: AsyncSession,
@@ -1024,52 +1040,259 @@ class CamaraETL:
         result.voting_sessions_count += 1
         result.votes_count += len(active_by_id) if active_by_id else len(actual_ids)
 
-    async def _sync_current_deputies(self) -> None:
-        current_date = dt.datetime.now(dt.UTC)
-        legislature_id = infer_legislature_id(current_date)
-        if not legislature_id:
+    async def _sync_deputies_for_range(
+        self,
+        start_date: dt.date,
+        end_date: dt.date,
+        result: ETLResult,
+    ) -> None:
+        legislature_ids = _legislatures_for_range(start_date, end_date)
+        if not legislature_ids:
+            self._progress("Deputies: no overlapping legislatures for selected range")
             return
 
+        legislature_label = ", ".join(str(item) for item in legislature_ids)
+        self._progress(f"Deputies: syncing rosters for legislatures {legislature_label}")
+        for legislature_id in legislature_ids:
+            await self._sync_deputies_for_legislature(legislature_id, result)
+        self._progress(f"Deputies: rosters synced for legislatures {legislature_label}")
+
+    async def _sync_deputies_for_legislature(
+        self,
+        legislature_id: int,
+        result: ETLResult,
+    ) -> None:
+        started_at = time.perf_counter()
         deputies = await self._active_deputies(legislature_id)
+        if not deputies:
+            self._progress(f"Deputies L{legislature_id}: roster empty")
+            await self._sync_legislature_orgao_memberships(legislature_id, result)
+            return
 
-        # Phase 1: fetch all detail payloads concurrently (network I/O only).
-        sem = asyncio.Semaphore(5)
-        enriched: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        detail_needed = await self._deputies_needing_detail(deputies)
+        details_by_id = await self._fetch_deputy_details(detail_needed)
 
-        async def fetch_detail(deputy: dict[str, Any]) -> None:
-            async with sem:
-                camara_id = deputy_camara_id(deputy)
-                if camara_id is None:
-                    return
-                try:
-                    detail = await self.client.get_deputy(camara_id)
-                except Exception:  # noqa: BLE001
-                    detail = deputy
-                enriched.append((deputy, detail))
-
-        await asyncio.gather(
-            *[asyncio.create_task(fetch_detail(d)) for d in deputies]
-        )
-
-        # Phase 2: apply all DB writes in a single session (SQLite-safe).
         async with self.sessionmaker() as session:
-            for deputy, detail in enriched:
-                merged = {**deputy, **detail}
-                legislator = await self._upsert_legislator(session, merged)
-                await self._enrich_legislator_detail(
-                    session, legislator, detail
+            if session.get_bind().dialect.name == "postgresql":
+                await self._upsert_legislator_rows(
+                    session,
+                    [_legislator_row_from_payload(deputy) for deputy in deputies],
                 )
+                legislator_map = await self._legislator_id_map(
+                    session,
+                    [
+                        camara_id
+                        for deputy in deputies
+                        if (camara_id := deputy_camara_id(deputy)) is not None
+                    ],
+                )
+                await self._upsert_legislator_term_rows(
+                    session,
+                    [
+                        {
+                            "legislator_id": legislator_map[camara_id],
+                            "legislature_id": legislature_id,
+                            "party": deputy_party(deputy),
+                            "uf": deputy_uf(deputy),
+                        }
+                        for deputy in deputies
+                        if (camara_id := deputy_camara_id(deputy)) in legislator_map
+                    ],
+                )
+                rows = (
+                    await session.execute(
+                        select(Legislator).where(Legislator.camara_id.in_(details_by_id))
+                    )
+                ).scalars().all()
+                for row in rows:
+                    detail = details_by_id.get(row.camara_id)
+                    if detail is not None:
+                        await self._enrich_legislator_detail(session, row, detail)
+            else:
+                for deputy in deputies:
+                    detail = details_by_id.get(deputy_camara_id(deputy), deputy)
+                    merged = {**deputy, **detail}
+                    legislator = await self._upsert_legislator(session, merged)
+                    if deputy_camara_id(deputy) in details_by_id:
+                        await self._enrich_legislator_detail(session, legislator, detail)
             await session.commit()
 
-        # Phase 3: sync committee memberships (each opens its own session,
-        # but these are serialized to avoid SQLite contention).
-        for deputy, _detail in enriched:
+        elapsed = max(time.perf_counter() - started_at, 0.001)
+        self._progress(
+            f"Deputies L{legislature_id}: roster upserted {len(deputies)} deputies, "
+            f"enriched {len(details_by_id)} in {elapsed:.1f}s"
+        )
+        await self._sync_legislature_orgao_memberships(legislature_id, result)
+
+    async def _deputies_needing_detail(
+        self,
+        deputies: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        ids = [
+            camara_id
+            for deputy in deputies
+            if (camara_id := deputy_camara_id(deputy)) is not None
+        ]
+        if not ids:
+            return []
+
+        async with self.sessionmaker() as session:
+            rows = await session.execute(
+                select(
+                    Legislator.camara_id,
+                    Legislator.civil_name,
+                    Legislator.gender,
+                    Legislator.birth_date,
+                    Legislator.birth_uf,
+                    Legislator.birth_city,
+                    Legislator.education,
+                    Legislator.website,
+                    Legislator.office_info,
+                ).where(Legislator.camara_id.in_(ids))
+            )
+            complete_ids = {
+                int(camara_id)
+                for (
+                    camara_id,
+                    civil_name,
+                    gender,
+                    birth_date,
+                    birth_uf,
+                    birth_city,
+                    education,
+                    website,
+                    office_info,
+                ) in rows.all()
+                if _legislator_bio_is_populated(
+                    civil_name=civil_name,
+                    gender=gender,
+                    birth_date=birth_date,
+                    birth_uf=birth_uf,
+                    birth_city=birth_city,
+                    education=education,
+                    website=website,
+                    office_info=office_info,
+                )
+            }
+
+        return [
+            deputy
+            for deputy in deputies
+            if (camara_id := deputy_camara_id(deputy)) is not None
+            and camara_id not in complete_ids
+        ]
+
+    async def _fetch_deputy_details(
+        self,
+        deputies: list[dict[str, Any]],
+    ) -> dict[int, dict[str, Any]]:
+        sem = asyncio.Semaphore(5)
+        details: dict[int, dict[str, Any]] = {}
+
+        async def fetch_detail(deputy: dict[str, Any]) -> None:
             camara_id = deputy_camara_id(deputy)
-            if camara_id is not None:
+            if camara_id is None:
+                return
+            async with sem:
                 try:
-                    await self._sync_legislator_orgaos(camara_id)
+                    details[camara_id] = await self.client.get_deputy(camara_id)
                 except Exception:  # noqa: BLE001
-                    pass
+                    return
+
+        await asyncio.gather(*[asyncio.create_task(fetch_detail(deputy)) for deputy in deputies])
+        return details
+
+    async def _sync_legislature_orgao_memberships(
+        self,
+        legislature_id: int,
+        result: ETLResult,
+    ) -> None:
+        started_at = time.perf_counter()
+        try:
+            orgaos = [
+                item async for item in self.client.iter_orgao_deputies_file(legislature_id)
+            ]
+        except Exception as exc:  # noqa: BLE001
+            result.errors.append(
+                {
+                    "entity": "orgao_memberships",
+                    "id": legislature_id,
+                    "error": str(exc),
+                }
+            )
+            self._progress(
+                f"Deputies L{legislature_id}: orgao memberships skipped after bulk file error"
+            )
+            return
+
+        deputy_ids = {
+            camara_id
+            for item in orgaos
+            if (camara_id := _membership_deputy_id(item)) is not None
+        }
+        async with self.sessionmaker() as session:
+            legislator_map = await self._legislator_id_map(session, deputy_ids)
+            rows = [
+                row
+                for item in orgaos
+                if (
+                    row := _legislator_orgao_row_from_payload(
+                        item,
+                        legislator_map=legislator_map,
+                    )
+                )
+                is not None
+            ]
+            if session.get_bind().dialect.name == "postgresql":
+                await self._upsert_legislator_orgao_rows(session, rows)
+            else:
+                await self._upsert_legislator_orgaos_sqlite(session, rows)
+            await session.commit()
+
+        elapsed = max(time.perf_counter() - started_at, 0.001)
+        self._progress(
+            f"Deputies L{legislature_id}: orgao memberships upserted {len(rows)}/"
+            f"{len(orgaos)} rows in {elapsed:.1f}s"
+        )
+
+    async def _upsert_legislator_orgaos_sqlite(
+        self,
+        session: AsyncSession,
+        rows: list[dict[str, Any]],
+    ) -> None:
+        if not rows:
+            return
+        keys = {
+            (row["legislator_id"], row["camara_orgao_id"], row["cargo"])
+            for row in rows
+        }
+        existing_rows = (
+            await session.execute(
+                select(LegislatorOrgao).where(
+                    LegislatorOrgao.legislator_id.in_(
+                        {legislator_id for legislator_id, _orgao_id, _cargo in keys}
+                    )
+                )
+            )
+        ).scalars().all()
+        existing_by_key = {
+            (row.legislator_id, row.camara_orgao_id, row.cargo): row
+            for row in existing_rows
+        }
+        for row in _dedupe_rows(rows, ["legislator_id", "camara_orgao_id", "cargo"]):
+            key = (row["legislator_id"], row["camara_orgao_id"], row["cargo"])
+            existing = existing_by_key.get(key)
+            values = {
+                "orgao_sigla": row["orgao_sigla"],
+                "orgao_nome": row["orgao_nome"],
+                "start_date": row["start_date"],
+                "end_date": row["end_date"],
+            }
+            if existing is None:
+                session.add(LegislatorOrgao(**row))
+            else:
+                for name, value in values.items():
+                    setattr(existing, name, value)
 
     async def _active_deputies(self, legislature_id: int | None) -> list[dict[str, Any]]:
         if legislature_id is None:
@@ -1351,6 +1574,15 @@ def unique_years(dates: Iterable[dt.date]) -> list[int]:
     return sorted({date.year for date in dates})
 
 
+def _legislatures_for_range(start_date: dt.date, end_date: dt.date) -> list[int]:
+    legislatures: set[int] = set()
+    for year in range(start_date.year, end_date.year + 1):
+        legislature_id = infer_legislature_id(dt.datetime(year, 1, 1, tzinfo=dt.UTC))
+        if legislature_id is not None:
+            legislatures.add(legislature_id)
+    return sorted(legislatures)
+
+
 def comparable_datetime(moment: dt.datetime | None) -> dt.datetime | None:
     if moment is None:
         return None
@@ -1463,6 +1695,32 @@ def _nonzero_int(value: Any) -> bool:
         return False
 
 
+def _legislator_bio_is_populated(
+    *,
+    civil_name: Any,
+    gender: Any,
+    birth_date: Any,
+    birth_uf: Any,
+    birth_city: Any,
+    education: Any,
+    website: Any,
+    office_info: Any,
+) -> bool:
+    return any(
+        value not in (None, "", {})
+        for value in (
+            civil_name,
+            gender,
+            birth_date,
+            birth_uf,
+            birth_city,
+            education,
+            website,
+            office_info,
+        )
+    )
+
+
 def _proposition_row_from_payload(payload: dict[str, Any]) -> dict[str, Any]:
     camara_id = _proposition_id(payload)
     if camara_id is None:
@@ -1538,6 +1796,66 @@ def _vote_spec_from_payload(
         "legislator_name": deputy_name(source),
         "raw_payload": payload,
     }
+
+
+def _legislator_orgao_row_from_payload(
+    payload: dict[str, Any],
+    *,
+    legislator_map: dict[int, int],
+) -> dict[str, Any] | None:
+    deputy_id = _membership_deputy_id(payload)
+    orgao_id = _membership_orgao_id(payload)
+    if deputy_id is None or orgao_id is None or deputy_id not in legislator_map:
+        return None
+    cargo = payload.get("titulo") or payload.get("cargo") or payload.get("descricaoCargo") or ""
+    return {
+        "legislator_id": legislator_map[deputy_id],
+        "camara_orgao_id": orgao_id,
+        "orgao_sigla": payload.get("siglaOrgao") or payload.get("sigla"),
+        "orgao_nome": (
+            payload.get("nomeOrgao")
+            or payload.get("nomePublicacao")
+            or payload.get("nome")
+        ),
+        "cargo": str(cargo),
+        "start_date": parse_date(payload.get("dataInicio")),
+        "end_date": parse_date(payload.get("dataFim")),
+    }
+
+
+def _membership_deputy_id(payload: dict[str, Any]) -> int | None:
+    raw_id = (
+        payload.get("idDeputado")
+        or payload.get("codDeputado")
+        or payload.get("deputado_id")
+    )
+    if raw_id is None:
+        deputy = payload.get("deputado")
+        if isinstance(deputy, dict):
+            raw_id = deputy.get("id") or deputy.get("idDeputado") or deputy.get("codDeputado")
+    if raw_id is None:
+        raw_id = _last_uri_int(payload.get("uriDeputado") or payload.get("uriParlamentar"))
+    return int(raw_id) if raw_id is not None and raw_id != "" else None
+
+
+def _membership_orgao_id(payload: dict[str, Any]) -> int | None:
+    raw_id = payload.get("idOrgao") or payload.get("codOrgao") or payload.get("orgao_id")
+    if raw_id is None:
+        orgao = payload.get("orgao")
+        if isinstance(orgao, dict):
+            raw_id = orgao.get("id") or orgao.get("idOrgao") or orgao.get("codOrgao")
+    if raw_id is None:
+        raw_id = _last_uri_int(payload.get("uriOrgao"))
+    return int(raw_id) if raw_id is not None and raw_id != "" else None
+
+
+def _last_uri_int(value: Any) -> int | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return int(value.rstrip("/").split("/")[-1])
+    except ValueError:
+        return None
 
 
 def _proposition_id(payload: dict[str, Any]) -> int | None:

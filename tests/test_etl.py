@@ -10,7 +10,14 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from astraea.db.models import Proposition, Vote, VoteValue, VotingSession
+from astraea.db.models import (
+    Legislator,
+    LegislatorOrgao,
+    Proposition,
+    Vote,
+    VoteValue,
+    VotingSession,
+)
 from astraea.etl.service import CamaraETL
 
 
@@ -192,6 +199,9 @@ class FakeCamaraClient:
         }
 
     def iter_deputy_orgaos(self, _deputy_id: int) -> AsyncIterator[dict[str, Any]]:
+        return _aiter([])
+
+    def iter_orgao_deputies_file(self, _legislature_id: int) -> AsyncIterator[dict[str, Any]]:
         return _aiter([])
 
 
@@ -384,6 +394,15 @@ class HistoricalRosterClient(FakeCamaraClient):
         }
 
 
+class RangeRosterClient(FakeCamaraClient):
+    def __init__(self) -> None:
+        self.deputy_legislature_calls: list[int | None] = []
+
+    def iter_deputies(self, params: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+        self.deputy_legislature_calls.append(params.get("idLegislatura"))
+        return super().iter_deputies(params)
+
+
 class DuplicateVotingMappingClient(FakeCamaraClient):
     def iter_propositions(self, _params: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         return _aiter([])
@@ -536,9 +555,41 @@ async def test_etl_uses_voting_session_legislature_for_historical_absences(
         votes = (await session.execute(select(Vote).order_by(Vote.value))).scalars().all()
 
     assert result.errors == []
-    assert 51 in client.deputy_legislature_calls
+    assert client.deputy_legislature_calls == [51]
     assert sorted(vote.value for vote in votes) == [VoteValue.AUSENCIA, VoteValue.SIM]
     assert {vote.legislature_id for vote in votes} == {51}
+
+
+@pytest.mark.asyncio
+async def test_etl_syncs_rosters_for_range_overlapping_legislatures_only(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    client = RangeRosterClient()
+    etl = CamaraETL(sessionmaker=sessionmaker, client=client)  # type: ignore[arg-type]
+
+    result = await etl.run(
+        start_date=dt.date(2019, 1, 1),
+        end_date=dt.date(2026, 4, 29),
+    )
+
+    assert result.errors == []
+    assert client.deputy_legislature_calls == [56, 57]
+
+
+@pytest.mark.asyncio
+async def test_etl_syncs_roster_for_2019_range_without_older_legislatures(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    client = RangeRosterClient()
+    etl = CamaraETL(sessionmaker=sessionmaker, client=client)  # type: ignore[arg-type]
+
+    result = await etl.run(
+        start_date=dt.date(2019, 1, 1),
+        end_date=dt.date(2019, 12, 31),
+    )
+
+    assert result.errors == []
+    assert client.deputy_legislature_calls == [56]
 
 
 @pytest.mark.asyncio
@@ -730,6 +781,36 @@ class FakeCamaraClientWithPropositionOnly(FakeCamaraClient):
         return super().iter_proposition_votings(proposition_id)
 
 
+class BulkOrgaoMembershipClient(FakeCamaraClient):
+    def __init__(self) -> None:
+        self.orgao_name = "Comissao de Constituicao e Justica " * 12
+
+    def iter_orgao_deputies_file(self, legislature_id: int) -> AsyncIterator[dict[str, Any]]:
+        assert legislature_id == 56
+        return _aiter(
+            [
+                {
+                    "idDeputado": 1,
+                    "idOrgao": 2001,
+                    "siglaOrgao": "CCJC",
+                    "nomeOrgao": self.orgao_name,
+                    "titulo": "Titular",
+                    "dataInicio": "2019-02-01",
+                    "dataFim": "2019-12-31",
+                }
+            ]
+        )
+
+
+class FailingBulkOrgaoMembershipClient(FakeCamaraClient):
+    def iter_orgao_deputies_file(self, _legislature_id: int) -> AsyncIterator[dict[str, Any]]:
+        async def _error_iter() -> AsyncIterator[dict[str, Any]]:
+            raise RuntimeError("Synthetic orgaosDeputados failure")
+            yield {}
+
+        return _error_iter()
+
+
 @pytest.mark.asyncio
 async def test_etl_catalog_sync_ingests_proposition_without_voting_sessions(
     sessionmaker: async_sessionmaker,
@@ -753,9 +834,80 @@ async def test_etl_catalog_sync_ingests_proposition_without_voting_sessions(
     assert propositions[1].last_vote_at is None
     assert sessions == 1
 
+
+@pytest.mark.asyncio
+async def test_etl_bulk_orgao_file_creates_and_updates_memberships(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    client = BulkOrgaoMembershipClient()
+    etl = CamaraETL(sessionmaker=sessionmaker, client=client)  # type: ignore[arg-type]
+
+    result = await etl.run(
+        start_date=dt.date(2019, 1, 1),
+        end_date=dt.date(2019, 12, 31),
+    )
+    client.orgao_name = "CCJC Atualizada " * 20
+    second_result = await etl.run(
+        start_date=dt.date(2019, 1, 1),
+        end_date=dt.date(2019, 12, 31),
+    )
+
+    async with sessionmaker() as session:
+        orgao = (await session.execute(select(LegislatorOrgao))).scalar_one()
+
+    assert result.errors == []
+    assert second_result.errors == []
+    assert orgao.camara_orgao_id == 2001
+    assert orgao.orgao_sigla == "CCJC"
+    assert orgao.orgao_nome == "CCJC Atualizada " * 20
+    assert len(orgao.orgao_nome) > 255
+    assert orgao.cargo == "Titular"
+    assert orgao.start_date == dt.date(2019, 2, 1)
+    assert orgao.end_date == dt.date(2019, 12, 31)
+
+
+@pytest.mark.asyncio
+async def test_etl_bulk_orgao_failure_records_error_and_continues(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    etl = CamaraETL(
+        sessionmaker=sessionmaker,
+        client=FailingBulkOrgaoMembershipClient(),  # type: ignore[arg-type]
+    )
+
+    result = await etl.run(
+        start_date=dt.date(2019, 1, 1),
+        end_date=dt.date(2019, 12, 31),
+    )
+
+    async with sessionmaker() as session:
+        legislators_count = (await session.execute(select(func.count(Legislator.id)))).scalar_one()
+        propositions_count = (
+            await session.execute(select(func.count(Proposition.id)))
+        ).scalar_one()
+        sessions_count = (
+            await session.execute(select(func.count(VotingSession.id)))
+        ).scalar_one()
+        votes_count = (await session.execute(select(func.count(Vote.id)))).scalar_one()
+
+    assert result.errors == [
+        {
+            "entity": "orgao_memberships",
+            "id": 56,
+            "error": "Synthetic orgaosDeputados failure",
+        }
+    ]
+    assert legislators_count == 2
+    assert propositions_count == 1
+    assert sessions_count == 1
+    assert votes_count == 2
+
+
 class DelayedFakeCamaraClient(FakeCamaraClient):
     def __init__(self):
         self.deputies_calls = 0
+        self.deputy_orgao_calls = 0
+        self.bulk_orgao_calls: list[int] = []
 
     async def get_json(self, path: str, _params: dict[str, Any] | None = None) -> dict[str, Any]:
         await asyncio.sleep(0.01)
@@ -764,7 +916,6 @@ class DelayedFakeCamaraClient(FakeCamaraClient):
     async def get_proposition(self, _proposition_id: int) -> dict[str, Any]:
         await asyncio.sleep(0.01)
         return await super().get_proposition(_proposition_id)
-
 
     def iter_votacoes(self, _params: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         async def _delayed_iter():
@@ -857,21 +1008,29 @@ class DelayedFakeCamaraClient(FakeCamaraClient):
         await asyncio.sleep(0.01)
         return await super().get_deputy(deputy_id)
 
+    def iter_deputy_orgaos(self, deputy_id: int) -> AsyncIterator[dict[str, Any]]:
+        self.deputy_orgao_calls += 1
+        return super().iter_deputy_orgaos(deputy_id)
+
+    def iter_orgao_deputies_file(self, legislature_id: int) -> AsyncIterator[dict[str, Any]]:
+        self.bulk_orgao_calls.append(legislature_id)
+        return super().iter_orgao_deputies_file(legislature_id)
+
 
 @pytest.mark.asyncio
 async def test_etl_concurrency_performance(sessionmaker: async_sessionmaker) -> None:
     client = DelayedFakeCamaraClient()
     etl = CamaraETL(sessionmaker=sessionmaker, client=client)  # type: ignore[arg-type]
-    
+
     start_time = time.perf_counter()
     result = await etl.run(start_date=dt.date(2019, 1, 1), end_date=dt.date(2019, 12, 31))
     end_time = time.perf_counter()
-    
+
     duration = end_time - start_time
     # If it was sequential:
     # Sequential per-item network waits would add up quickly across all ten propositions.
     # Roughly > 0.5s strictly sequential, but parallel should be ~0.05-0.1s
-    # The enrichment step (_sync_current_deputies) adds concurrent deputy detail
+    # The range roster sync adds concurrent deputy detail
     # fetches that are also parallelized. Allow up to 1.5s due to SQLite contention.
     # SQLite doesn't support concurrent writes, so a few tasks may fail with
     # "cannot commit transaction - SQL statements in progress". We tolerate up to
@@ -889,13 +1048,31 @@ async def test_etl_concurrency_performance(sessionmaker: async_sessionmaker) -> 
 async def test_etl_deputies_lock(sessionmaker: async_sessionmaker) -> None:
     client = DelayedFakeCamaraClient()
     etl = CamaraETL(sessionmaker=sessionmaker, client=client)  # type: ignore[arg-type]
-    
+
     await etl.run(start_date=dt.date(2019, 1, 1), end_date=dt.date(2019, 12, 31))
-    
-    # Despite processing 10 propositions and potentially 10 votings that all fall in the 
-    # same legislature (based on start date), iter_deputies should only be called once 
-    # for the old legislature and once for the current active legislature upfront.
-    assert client.deputies_calls == 2
+
+    # Despite processing 10 propositions and potentially 10 votings that all fall in the
+    # same legislature (based on start date), iter_deputies should only be called once
+    # for the overlapping range legislature.
+    assert client.deputies_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_etl_uses_bulk_orgao_file_instead_of_per_deputy_orgao_calls(
+    sessionmaker: async_sessionmaker,
+) -> None:
+    client = DelayedFakeCamaraClient()
+    etl = CamaraETL(sessionmaker=sessionmaker, client=client)  # type: ignore[arg-type]
+
+    result = await etl.run(start_date=dt.date(2019, 1, 1), end_date=dt.date(2019, 12, 31))
+
+    sqlite_errors = [
+        e for e in result.errors
+        if "SQL statements in progress" in e.get("error", "")
+    ]
+    assert len(result.errors) == len(sqlite_errors)
+    assert client.deputy_orgao_calls == 0
+    assert client.bulk_orgao_calls == [56]
 
 
 class ErrorFakeCamaraClient(FakeCamaraClient):

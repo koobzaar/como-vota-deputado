@@ -119,6 +119,9 @@ class CamaraClient:
         filename = f"{dataset}-{year}.json" if year is not None else f"{dataset}.json"
         return await self._request_json(f"{self.files_base_url}/{dataset}/json/{filename}")
 
+    async def get_named_file_json(self, dataset: str, filename: str) -> Any:
+        return await self._request_json(f"{self.files_base_url}/{dataset}/json/{filename}")
+
     async def iter_file_records(
         self,
         dataset: str,
@@ -137,6 +140,24 @@ class CamaraClient:
             if isinstance(item, dict):
                 yield item
 
+    async def iter_named_file_records(
+        self,
+        dataset: str,
+        filename: str,
+    ) -> AsyncIterator[dict[str, Any]]:
+        payload = await self.get_named_file_json(dataset, filename)
+        if isinstance(payload, list):
+            records = payload
+        elif isinstance(payload, dict):
+            records = payload.get("dados") or payload.get("data") or payload.get(dataset) or []
+        else:
+            records = []
+        if not isinstance(records, list):
+            raise CamaraAPIError(f"Camara file {filename} has non-list records")
+        for item in records:
+            if isinstance(item, dict):
+                yield item
+
     def iter_proposition_file(self, year: int) -> AsyncIterator[dict[str, Any]]:
         return self.iter_file_records("proposicoes", year)
 
@@ -148,6 +169,12 @@ class CamaraClient:
 
     def iter_voting_votes_file(self, year: int) -> AsyncIterator[dict[str, Any]]:
         return self.iter_file_records("votacoesVotos", year)
+
+    def iter_orgao_deputies_file(self, legislature_id: int) -> AsyncIterator[dict[str, Any]]:
+        return self.iter_named_file_records(
+            "orgaosDeputados",
+            f"orgaosDeputados-L{legislature_id}.json",
+        )
 
     def iter_votacoes(self, params: Mapping[str, Any]) -> AsyncIterator[dict[str, Any]]:
         return self.iter_collection("/votacoes", params=params)

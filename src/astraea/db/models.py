@@ -151,7 +151,7 @@ class LegislatorTerm(TimestampMixin, Base):
 
 
 class LegislatorOrgao(TimestampMixin, Base):
-    """Committee / organ membership for a legislator, ingested from /deputados/{id}/orgaos."""
+    """Committee / organ membership for a legislator, ingested from Câmara orgao data."""
 
     __tablename__ = "legislator_orgaos"
     __table_args__ = (
@@ -170,7 +170,7 @@ class LegislatorOrgao(TimestampMixin, Base):
 
     camara_orgao_id: Mapped[int] = mapped_column(Integer, index=True)
     orgao_sigla: Mapped[str | None] = mapped_column(String(30))
-    orgao_nome: Mapped[str | None] = mapped_column(String(255))
+    orgao_nome: Mapped[str | None] = mapped_column(Text)
     cargo: Mapped[str | None] = mapped_column(String(120))
     start_date: Mapped[dt.date | None] = mapped_column(Date)
     end_date: Mapped[dt.date | None] = mapped_column(Date)

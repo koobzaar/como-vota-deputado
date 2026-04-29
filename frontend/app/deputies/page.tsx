@@ -66,6 +66,7 @@ function DeputiesContent() {
             uf: queryValue(searchParams, "uf"),
             party: queryValue(searchParams, "party"),
             legislature_id: queryValue(searchParams, "legislature_id"),
+            is_active: queryValue(searchParams, "is_active"),
             name: queryValue(searchParams, "name"),
           },
         });
@@ -138,6 +139,15 @@ function DeputiesContent() {
               <option value="56">56</option>
               <option value="57">57</option>
             </select>
+          </label>
+          <label className="flex items-center gap-2 self-end rounded border border-slate-300 px-3 py-1.5 text-sm">
+            <input
+              checked={queryValue(searchParams, "is_active") === "true"}
+              className="h-4 w-4"
+              onChange={(event) => update({ is_active: event.target.checked ? "true" : null })}
+              type="checkbox"
+            />
+            Active only
           </label>
         </div>
       </section>
